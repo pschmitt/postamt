@@ -11,14 +11,14 @@ publish = false
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["macros"] }
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 jiff = { version = "1.0", features = ["tzdb-bundle-always"] }
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 png = "0.18"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-tls"] }
 regex = "1"
-resvg = { version = "0.45", default-features = false, features = ["text"] }
+resvg = { version = "0.51", default-features = false, features = ["text"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

@@ -33,6 +33,7 @@ const de = {
   typeNumber: "Nummer eintippen",
   torch: "Licht",
   switchCamera: "Andere Kamera",
+  zoom: "Zoom",
   close: "Schließen",
 
   receiveTitle: "Paket annehmen",
@@ -145,6 +146,7 @@ const en = {
   typeNumber: "Type the number",
   torch: "Light",
   switchCamera: "Other camera",
+  zoom: "Zoom",
   close: "Close",
 
   receiveTitle: "Take in a parcel",

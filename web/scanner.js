@@ -81,6 +81,11 @@ function withTimeout(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+function isFrontCamera(device) {
+  const facing = device.getCapabilities?.().facingMode ?? [];
+  return facing.includes("user") || /front/i.test(device.label);
+}
+
 export function cameraSupported() {
   return Boolean(navigator.mediaDevices?.getUserMedia);
 }
@@ -130,10 +135,32 @@ export class Scanner {
     this.loop();
   }
 
-  /// The cameras, once access was granted (before that they have no ids).
+  /// The back cameras, once access was granted (before that they have no
+  /// ids). Phones often show one logical back camera that switches lenses
+  /// by zoom; the front camera is no use for labels.
   static async cameras() {
     const devices = await navigator.mediaDevices.enumerateDevices?.().catch(() => []);
-    return (devices ?? []).filter((d) => d.kind === "videoinput" && d.deviceId);
+    return (devices ?? []).filter(
+      (d) => d.kind === "videoinput" && d.deviceId && !isFrontCamera(d),
+    );
+  }
+
+  /// The zoom steps this camera offers: 1×, 2×, 3× within its range.
+  get zoomSteps() {
+    const range = this.track?.getCapabilities?.().zoom;
+    if (!range || range.max < 2) return [];
+    return [1, 2, 3].filter((z) => z >= range.min && z <= range.max);
+  }
+
+  async setZoom(zoom) {
+    if (!this.zoomSteps.length) return false;
+    await this.track.applyConstraints({ advanced: [{ zoom }] });
+    return true;
+  }
+
+  get isFront() {
+    const facing = this.track?.getSettings?.().facingMode;
+    return facing === "user" || /front/i.test(this.track?.label ?? "");
   }
 
   /// The camera in use.

@@ -118,6 +118,10 @@ pub struct ParcelInput {
     pub carrier: String,
     pub raw_code: Option<String>,
     pub neighbour_id: Option<i64>,
+    /// Instead of `neighbour_id`: the recipient's name. A name seen before
+    /// finds its neighbour, a new one creates it.
+    #[serde(default)]
+    pub recipient: Option<String>,
     pub note: Option<String>,
 }
 
@@ -282,21 +286,46 @@ fn clean_parcel(input: &ParcelInput) -> Result<CleanParcel> {
     })
 }
 
-async fn check_neighbour(pool: &SqlitePool, id: Option<i64>) -> Result<()> {
-    if let Some(id) = id {
+/// The neighbour a parcel is for: the given id, or the one the recipient's
+/// name stands for, created when the name is new.
+async fn resolve_recipient(pool: &SqlitePool, input: &ParcelInput) -> Result<Option<i64>> {
+    if let Some(id) = input.neighbour_id {
         neighbour(pool, id)
             .await
             .map_err(|_| StoreError::Invalid("unknown neighbour"))?;
+        return Ok(Some(id));
     }
-    Ok(())
+    let Some(name) = input
+        .recipient
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    else {
+        return Ok(None);
+    };
+    let known = neighbours(pool).await?;
+    if let Some(n) = crate::recognise::same_person(name, &known) {
+        return Ok(Some(n.id));
+    }
+    let created = create_neighbour(
+        pool,
+        NeighbourInput {
+            name: name.to_owned(),
+            door_label: None,
+            unit: None,
+            note: None,
+        },
+    )
+    .await?;
+    Ok(Some(created.id))
 }
 
 pub async fn receive(pool: &SqlitePool, input: ParcelInput) -> Result<Parcel> {
     let p = clean_parcel(&input)?;
-    check_neighbour(pool, input.neighbour_id).await?;
     if let Some(existing) = in_stock_by_tracking(pool, &p.tracking).await? {
         return Err(StoreError::Duplicate(Box::new(existing)));
     }
+    let neighbour_id = resolve_recipient(pool, &input).await?;
     let raw = input
         .raw_code
         .map(|r| r.chars().take(512).collect::<String>());
@@ -307,7 +336,7 @@ pub async fn receive(pool: &SqlitePool, input: ParcelInput) -> Result<Parcel> {
     .bind(&p.tracking)
     .bind(p.carrier.as_str())
     .bind(raw)
-    .bind(input.neighbour_id)
+    .bind(neighbour_id)
     .bind(&p.note)
     .bind(now())
     .fetch_one(pool)
@@ -317,7 +346,7 @@ pub async fn receive(pool: &SqlitePool, input: ParcelInput) -> Result<Parcel> {
 
 pub async fn update_parcel(pool: &SqlitePool, id: i64, input: ParcelInput) -> Result<Parcel> {
     let p = clean_parcel(&input)?;
-    check_neighbour(pool, input.neighbour_id).await?;
+    let neighbour_id = resolve_recipient(pool, &input).await?;
     let current = parcel(pool, id).await?;
     if current.handed_out_at.is_none()
         && let Some(other) = in_stock_by_tracking(pool, &p.tracking).await?
@@ -330,7 +359,7 @@ pub async fn update_parcel(pool: &SqlitePool, id: i64, input: ParcelInput) -> Re
     )
     .bind(&p.tracking)
     .bind(p.carrier.as_str())
-    .bind(input.neighbour_id)
+    .bind(neighbour_id)
     .bind(&p.note)
     .bind(id)
     .execute(pool)
@@ -443,8 +472,33 @@ mod tests {
             carrier: "dhl".into(),
             raw_code: None,
             neighbour_id,
+            recipient: None,
             note: None,
         }
+    }
+
+    #[tokio::test]
+    async fn recipient_by_name() {
+        let (_dir, pool) = pool().await;
+        let named = |tracking: &str, name: &str| ParcelInput {
+            recipient: Some(name.into()),
+            ..input(tracking, None)
+        };
+        let a = receive(&pool, named("340434000001", "Aylin Kaya"))
+            .await
+            .unwrap();
+        let b = receive(&pool, named("340434000002", "AYLIN KAYA"))
+            .await
+            .unwrap();
+        let c = receive(&pool, named("340434000003", "Jonas Wagner"))
+            .await
+            .unwrap();
+        let d = receive(&pool, named("340434000004", "  ")).await.unwrap();
+        assert!(a.neighbour_id.is_some());
+        assert_eq!(a.neighbour_id, b.neighbour_id);
+        assert_ne!(a.neighbour_id, c.neighbour_id);
+        assert_eq!(d.neighbour_id, None);
+        assert_eq!(neighbours(&pool).await.unwrap().len(), 2);
     }
 
     #[tokio::test]

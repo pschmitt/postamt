@@ -71,6 +71,10 @@ impl Carrier {
     /// shows the full status.
     pub fn tracking_url(self, tracking: &str, postcode: Option<&str>) -> Option<String> {
         let t = tracking;
+        // Letter franking IDs (Dialogpost and the like) cannot be tracked.
+        if self == Self::Post && is_franking_id(t) {
+            return None;
+        }
         Some(match self {
             Self::Dhl | Self::Post => {
                 let zip = postcode.map(|z| format!("&zip={z}")).unwrap_or_default();
@@ -119,6 +123,30 @@ pub fn tracking_link(carrier: &str, tracking: &str) -> Option<String> {
     Carrier::parse(carrier)?.tracking_url(tracking, POSTCODE.get().map(String::as_str))
 }
 
+/// A Deutsche Post letter's franking ID: 20 hex digits, printed under the
+/// letter's DataMatrix ("06 2FE1 25A0 08 5000 0228"), or the hex of a binary
+/// matrix code (see `normalize`).
+fn is_franking_id(t: &str) -> bool {
+    t.starts_with("DP") || (t.len() == 20 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The letter DataMatrix of Deutsche Post (Dialogpost, Frankit, Internet-
+/// marke) is binary after an ASCII "DEA" header. Scanners hand the bytes over
+/// as Latin-1 text; keep them as hex instead of dropping what is not
+/// printable.
+fn binary_franking(raw: &str) -> Option<String> {
+    let rest = raw.strip_prefix("DEA")?;
+    let binary = rest.chars().any(|c| c.is_control() || !c.is_ascii());
+    if !binary || rest.chars().any(|c| u32::from(c) > 0xFF) {
+        return None;
+    }
+    let hex: String = rest
+        .chars()
+        .map(|c| format!("{:02X}", u32::from(c)))
+        .collect();
+    Some(format!("DP{}", &hex[..hex.len().min(40)]))
+}
+
 pub fn normalize(raw: &str) -> String {
     // Scanners may prefix the AIM symbology identifier: "]" plus a code
     // letter and a modifier, such as "]C1" for GS1-128 or "]d2" for GS1
@@ -132,6 +160,9 @@ pub fn normalize(raw: &str) -> String {
         }
         _ => raw,
     };
+    if let Some(franking) = binary_franking(raw) {
+        return franking;
+    }
     let mut s: String = raw
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control() && *c != '-')
@@ -180,6 +211,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // UPU S10 letters and small parcels; ...DE is Deutsche Post.
         rule(r"^[A-Z]{2}[0-9]{9}DE$", Post, &[Dhl], 90, 0),
         rule(r"^[A-Z]{2}[0-9]{9}[A-Z]{2}$", Post, &[], 70, 0),
+        // Letters: the hex of a binary franking DataMatrix, or the printed
+        // 20-digit franking ID typed in (Dialogpost).
+        rule(r"^DP[0-9A-F]{8,40}$", Post, &[], 75, 0),
+        // Below the SSCC rule: 20 digits alone are more likely an SSCC.
+        rule(r"^[0-9A-F]{20}$", Post, &[], 40, 0),
         // Other GS1 SSCCs: some carrier, but which one the code does not say.
         rule(r"^00[0-9]{18}$", Other, &[Dhl, Gls, Dpd], 45, 0),
         // DHL Paket's 12-digit number (Identcode).
@@ -290,6 +326,22 @@ mod tests {
         let ranked = best([("12345123456789", 5), ("340434112233", 2)]);
         assert_eq!(ranked[0].tracking, "340434112233");
         assert_eq!(ranked[0].carrier, Carrier::Dhl);
+    }
+
+    #[test]
+    fn dialogpost_letters() {
+        // The printed franking ID, typed in.
+        let best = classify("06 2FE1 25A0 08 5000 0228");
+        assert_eq!(best.carrier, Carrier::Post);
+        assert_eq!(best.tracking, "062FE125A00850000228");
+        assert_eq!(Carrier::Post.tracking_url(&best.tracking, None), None);
+        // A binary matrix code as the scanner hands it over.
+        let raw = "DEA\u{5}\u{6}\u{2f}\u{e1}\u{25}\u{a0}";
+        let best = classify(raw);
+        assert_eq!(best.carrier, Carrier::Post);
+        assert_eq!(best.tracking, "DP05062FE125A0");
+        // Registered letters keep their tracking page.
+        assert!(Carrier::Post.tracking_url("RR123456789DE", None).is_some());
     }
 
     #[test]

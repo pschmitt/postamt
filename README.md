@@ -13,10 +13,12 @@ hand them out, and show what is waiting on an e-ink display at the door.</p>
 
 - **Barcode scanning** in the browser: the camera reads every code on the
   label and picks the tracking number. Recognises DHL, Hermes, DPD and
-  Amazon, plus UPS, GLS and Deutsche Post. See [Scanning](docs/scanning.md).
+  Amazon, plus UPS, GLS and Deutsche Post letters (Dialogpost). See
+  [Scanning](docs/scanning.md).
 - **Recipient from the label**: a photo taken with the scan is read with
-  Tesseract on the server and matched against the neighbours; the match is
-  preselected. See [Scanning](docs/scanning.md).
+  Tesseract on the server, and the name from the address block fills the
+  recipient field. A name seen before is recognised again; a new one becomes
+  a neighbour on its own. See [Scanning](docs/scanning.md).
 - **Stock and hand-out**: parcels grouped by neighbour, each with a receipt
   number to write on the box, handed out with one tap and undo, and a link
   to the carrier's tracking page.
@@ -54,8 +56,8 @@ nix run github:pschmitt/postamt -- serve                  # http://127.0.0.1:779
 nix run github:pschmitt/postamt -- render-display door.png # the door display as PNG
 ```
 
-Open the app on a phone (camera access needs HTTPS or localhost), add the
-neighbours and scan the first parcel.
+Open the app on a phone (camera access needs HTTPS or localhost) and
+scan the first parcel.
 
 ## Documentation
 

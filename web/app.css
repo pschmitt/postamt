@@ -380,9 +380,17 @@ main {
 }
 
 .recipient-hint {
-  margin: 0 0 0.6rem;
+  margin: 0.4rem 0 0;
   font-size: 0.9rem;
   color: var(--ink-2);
+}
+
+.recipient-field .input {
+  font-weight: 600;
+}
+
+.recipient-field .chips {
+  margin-top: 0.7rem;
 }
 
 .recipient-hint.found {
@@ -625,12 +633,29 @@ main {
   filter: contrast(0.94);
 }
 
-.door-links h2 {
-  font-size: 1.35rem;
-  margin-bottom: 0.75rem;
+/* A landscape panel (OpenDisplay): a slim, even bezel. */
+.reader-wide {
+  width: min(100%, 30rem);
+  padding: 0.9rem;
+  border-radius: 0.9rem;
 }
 
-.door-links dl {
+.door-panel + .door-panel {
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rule);
+}
+
+.door-panel h2 {
+  font-size: 1.6rem;
+  margin-bottom: 1rem;
+}
+
+.door-panel h2 .muted {
+  font: 500 1rem var(--font);
+}
+
+.door-links {
   margin: 0 0 1rem;
   display: grid;
   gap: 0.9rem;
@@ -760,13 +785,30 @@ label.field .field-label {
   color: var(--c-fg, var(--paper));
 }
 
-.chip-new span {
-  border-style: dashed;
+/* Recent recipients: a tap fills the name field. */
+.chip-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.6rem;
+  padding: 0 0.95rem;
+  border-radius: 999px;
+  border: 1.5px solid var(--rule);
+  background: var(--sheet);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.chip-quiet span {
-  color: var(--ink-2);
-  font-weight: 500;
+.chip-button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.chip-button:focus-visible {
+  outline: 3px solid var(--stamp);
+  outline-offset: 2px;
 }
 
 .alt-codes {

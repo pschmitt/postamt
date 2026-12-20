@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::config::DisplayConfig;
 use crate::display::{self, Depth, Page};
 use crate::state::AppState;
 use crate::store;
@@ -147,6 +148,8 @@ pub fn router() -> Router<AppState> {
         // The app's own preview: behind the app's authentication, no token.
         .route("/api/display.png", get(preview_png))
         .route("/display.json", get(display_json))
+        // Named panels ([displays.<name>]): /display/<name>[.png|.svg|.json].
+        .route("/display/{file}", get(named_display))
         .fallback(get(asset))
 }
 
@@ -202,6 +205,41 @@ struct DisplayQuery {
     token: Option<String>,
     /// PNG bits per pixel: 1, 4 or 8.
     depth: Option<u8>,
+    /// For the app's preview: a named panel.
+    panel: Option<String>,
+}
+
+/// The page settings and default depth of a panel, or 404.
+fn panel(state: &AppState, name: Option<&str>) -> Result<(DisplayConfig, Option<u8>), Response> {
+    state
+        .config
+        .panel(name)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "no such display").into_response())
+}
+
+/// /display/<name>, /display/<name>.png, .svg or .json.
+async fn named_display(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+    Query(query): Query<DisplayQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = authorised(&state, &query, &headers) {
+        return r;
+    }
+    let (name, ext) = file.rsplit_once('.').unwrap_or((file.as_str(), ""));
+    let (cfg, depth) = match panel(&state, Some(name)) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let depth = query.depth.or(depth);
+    match ext {
+        "png" => png_response(&state, &cfg, depth, &headers).await,
+        "svg" => svg_response(&state, &cfg).await,
+        "json" => json_response(&state, &cfg, depth).await,
+        "" => page_response(&query, &cfg, &format!("/display/{name}.png")),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 fn authorised(state: &AppState, query: &DisplayQuery, headers: &HeaderMap) -> Result<(), Response> {
@@ -221,7 +259,7 @@ fn authorised(state: &AppState, query: &DisplayQuery, headers: &HeaderMap) -> Re
     }
 }
 
-async fn render_svg(state: &AppState) -> Result<String, Response> {
+async fn render_svg(state: &AppState, cfg: &DisplayConfig) -> Result<String, Response> {
     let fail = |err: store::StoreError| {
         tracing::error!(%err, "reading the display data failed");
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -229,7 +267,7 @@ async fn render_svg(state: &AppState) -> Result<String, Response> {
     let groups = store::display_groups(&state.pool).await.map_err(fail)?;
     let last_change = store::last_change(&state.pool).await.map_err(fail)?;
     Ok(display::svg(&Page {
-        config: &state.config.display,
+        config: cfg,
         groups: &groups,
         last_change,
         tz: &state.tz,
@@ -250,7 +288,11 @@ async fn display_svg(
     if let Err(r) = authorised(&state, &query, &headers) {
         return r;
     }
-    match render_svg(&state).await {
+    svg_response(&state, &state.config.display).await
+}
+
+async fn svg_response(state: &AppState, cfg: &DisplayConfig) -> Response {
+    match render_svg(state, cfg).await {
         Ok(svg) => (
             [
                 (header::CONTENT_TYPE, "image/svg+xml"),
@@ -271,7 +313,7 @@ async fn display_png(
     if let Err(r) = authorised(&state, &query, &headers) {
         return r;
     }
-    png_response(&state, &query, &headers).await
+    png_response(&state, &state.config.display, query.depth, &headers).await
 }
 
 async fn preview_png(
@@ -279,14 +321,23 @@ async fn preview_png(
     Query(query): Query<DisplayQuery>,
     headers: HeaderMap,
 ) -> Response {
-    png_response(&state, &query, &headers).await
+    let (cfg, depth) = match panel(&state, query.panel.as_deref()) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    png_response(&state, &cfg, query.depth.or(depth), &headers).await
 }
 
-async fn png_response(state: &AppState, query: &DisplayQuery, headers: &HeaderMap) -> Response {
-    let Some(depth) = Depth::parse(query.depth) else {
+async fn png_response(
+    state: &AppState,
+    cfg: &DisplayConfig,
+    depth: Option<u8>,
+    headers: &HeaderMap,
+) -> Response {
+    let Some(depth) = Depth::parse(depth) else {
         return (StatusCode::BAD_REQUEST, "depth must be 1, 4 or 8").into_response();
     };
-    let svg = match render_svg(state).await {
+    let svg = match render_svg(state, cfg).await {
         Ok(svg) => svg,
         Err(r) => return r,
     };
@@ -346,16 +397,19 @@ async fn display_json(
     if let Err(r) = authorised(&state, &query, &headers) {
         return r;
     }
-    let Some(depth) = Depth::parse(query.depth) else {
+    json_response(&state, &state.config.display, query.depth).await
+}
+
+async fn json_response(state: &AppState, d: &DisplayConfig, depth: Option<u8>) -> Response {
+    let Some(depth) = Depth::parse(depth) else {
         return (StatusCode::BAD_REQUEST, "depth must be 1, 4 or 8").into_response();
     };
-    let svg = match render_svg(&state).await {
+    let svg = match render_svg(state, d).await {
         Ok(svg) => svg,
         Err(r) => return r,
     };
     let groups = store::display_groups(&state.pool).await.unwrap_or_default();
     let parcels: i64 = groups.iter().map(|g| g.count).sum();
-    let d = &state.config.display;
     axum::Json(serde_json::json!({
         "etag": etag_of(&svg, depth).trim_matches('"'),
         "width": d.width,
@@ -375,14 +429,18 @@ async fn display_page(
     if let Err(r) = authorised(&state, &query, &headers) {
         return r;
     }
+    page_response(&query, &state.config.display, "/display.png")
+}
+
+fn page_response(query: &DisplayQuery, d: &DisplayConfig, image: &str) -> Response {
     let token = query
         .token
         .as_deref()
         .map(|t| format!("?token={}", url_encode(t)))
         .unwrap_or_default();
     Html(format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60"><title>{title}</title><style>html,body{{margin:0;height:100%;background:#fff}}img{{display:block;width:100%;height:100%;object-fit:contain}}</style></head><body><img src="/display.png{token}" alt=""></body></html>"#,
-        title = state.config.display.title.replace(['<', '>', '&'], ""),
+        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60"><title>{title}</title><style>html,body{{margin:0;height:100%;background:#fff}}img{{display:block;width:100%;height:100%;object-fit:contain}}</style></head><body><img src="{image}{token}" alt=""></body></html>"#,
+        title = d.title.replace(['<', '>', '&'], ""),
     ))
     .into_response()
 }

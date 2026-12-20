@@ -25,7 +25,8 @@ See [Scanning](scanning.md).
 
 ## Door display
 
-See [Door display](display.md) for `[display]`.
+See [Door display](display.md) for `[display]` and the panels in
+`[displays.<name>]`.
 
 ## Sign-in
 

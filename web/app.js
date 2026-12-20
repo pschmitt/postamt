@@ -406,8 +406,11 @@ async function recogniseRecipient(photoPromise) {
   const hint = form && $(".recipient-hint", form);
   if (!hint) return;
   let picked = false;
-  form.addEventListener("change", (e) => {
-    if (e.target.name === "neighbour") picked = true;
+  form.addEventListener("input", (e) => {
+    if (e.target.name === "recipient") picked = true;
+  });
+  form.addEventListener("click", (e) => {
+    if (e.target.closest("[data-action=pick-recipient]")) picked = true;
   });
   hint.hidden = false;
   hint.textContent = t("readingLabel");
@@ -422,33 +425,57 @@ async function recogniseRecipient(photoPromise) {
     });
     const data = res.ok ? await res.json() : null;
     if (!form.isConnected) return;
-    const neighbour = state.neighbours.find((n) => n.id === data?.neighbourId);
-    if (!neighbour) {
-      hint.hidden = true;
+    if (!data?.name) {
+      hint.textContent = t("labelUnreadable");
       return;
     }
-    hint.textContent = t("fromLabel", { name: neighbour.name });
+    hint.textContent = t(data.neighbourId ? "fromLabelKnown" : "fromLabel");
     hint.classList.add("found");
-    if (!picked) {
-      const radio = form.querySelector(`input[name=neighbour][value="${neighbour.id}"]`);
-      if (radio) radio.checked = true;
-    }
+    if (!picked || !form.recipient.value.trim()) setRecipient(form, data.name);
   } catch {
     if (form.isConnected) hint.hidden = true;
   }
 }
 
-function neighbourChoices(selected) {
-  const sorted = [...state.neighbours].sort(
-    (a, b) => (b.lastParcelAt ?? 0) - (a.lastParcelAt ?? 0) || a.name.localeCompare(b.name, locale),
-  );
-  return `${sorted
-    .map(
-      (n) => `<label class="chip"><input type="radio" name="neighbour" value="${n.id}" ${selected === n.id ? "checked" : ""}><span>${esc(n.name)}</span></label>`,
-    )
-    .join("")}
-    <label class="chip chip-new"><input type="radio" name="neighbour" value="new"><span>+ ${esc(t("newNeighbour"))}</span></label>
-    <label class="chip chip-quiet"><input type="radio" name="neighbour" value="" ${selected === null ? "checked" : ""}><span>${esc(t("unknownRecipient"))}</span></label>`;
+/// The recipient: a name, typed, picked from recent ones or read off the
+/// label. The server finds the neighbour for it or creates one.
+function recipientField(name = "") {
+  const recent = [...state.neighbours]
+    .sort((a, b) => (b.lastParcelAt ?? 0) - (a.lastParcelAt ?? 0) || a.name.localeCompare(b.name, locale))
+    .slice(0, 6);
+  return `<div class="field recipient-field">
+    <label class="field-label" for="recipient">${esc(t("recipient"))}</label>
+    <input class="input" id="recipient" name="recipient" value="${esc(name)}" list="recipient-names" placeholder="${esc(t("recipientPlaceholder"))}" autocomplete="off" autocapitalize="words" spellcheck="false">
+    <p class="recipient-hint" role="status" hidden></p>
+    <datalist id="recipient-names">${state.neighbours.map((n) => `<option value="${esc(n.name)}">`).join("")}</datalist>
+    ${
+      recent.length
+        ? `<div class="chips">${recent
+            .map((n) => `<button type="button" class="chip-button" data-action="pick-recipient" data-name="${esc(n.name)}">${esc(n.name)}</button>`)
+            .join("")}</div>`
+        : ""
+    }
+  </div>`;
+}
+
+function setRecipient(form, name) {
+  form.recipient.value = name;
+  for (const b of form.querySelectorAll("[data-action=pick-recipient]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.name === name));
+  }
+}
+
+function wireRecipient(form) {
+  form.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-action=pick-recipient]");
+    if (!chip) return;
+    const same = form.recipient.value === chip.dataset.name;
+    setRecipient(form, same ? "" : chip.dataset.name);
+  });
+  form.addEventListener("input", (e) => {
+    if (e.target.name === "recipient") setRecipient(form, e.target.value);
+  });
+  setRecipient(form, form.recipient.value);
 }
 
 function carrierChoices(selected) {
@@ -493,12 +520,7 @@ function openReceive(result) {
         <legend class="field-label">${esc(t("carrier"))}</legend>
         <div class="chips">${carrierChoices(best.carrier)}</div>
       </fieldset>
-      <fieldset class="field">
-        <legend class="field-label">${esc(t("recipient"))}</legend>
-        <p class="recipient-hint" role="status" hidden></p>
-        <div class="chips">${neighbourChoices(existing?.neighbourId ?? undefined)}</div>
-        <input class="input" name="newName" placeholder="${esc(t("newNeighbourName"))}" hidden autocomplete="off">
-      </fieldset>
+      ${recipientField(existing?.neighbourName ?? "")}
       <label class="field">
         <span class="field-label">${esc(t("note"))}</span>
         <input class="input" name="note" placeholder="${esc(t("notePlaceholder"))}" autocomplete="off">
@@ -513,13 +535,7 @@ function openReceive(result) {
   );
 
   const form = $("#receive-form");
-  form.addEventListener("change", (e) => {
-    if (e.target.name === "neighbour") {
-      const isNew = e.target.value === "new";
-      form.newName.hidden = !isNew;
-      if (isNew) form.newName.focus();
-    }
-  });
+  wireRecipient(form);
   form.addEventListener("click", (e) => {
     const alt = e.target.closest("[data-action=use-code]");
     if (!alt) return;
@@ -539,23 +555,13 @@ function openReceive(result) {
     const submit = $("button[type=submit]", form);
     submit.disabled = true;
     try {
-      let neighbourId = form.neighbour.value || null;
-      if (neighbourId === "new") {
-        const name = form.newName.value.trim();
-        if (!name) {
-          form.newName.focus();
-          submit.disabled = false;
-          return;
-        }
-        neighbourId = (await api("/api/neighbours", { method: "POST", body: { name } })).id;
-      }
       const parcel = await api("/api/parcels", {
         method: "POST",
         body: {
           tracking,
           carrier: form.carrier.value || "other",
           rawCode: best.raw || null,
-          neighbourId: neighbourId === null ? null : Number(neighbourId),
+          recipient: form.recipient.value.trim() || null,
           note: form.note.value,
         },
       });
@@ -610,11 +616,7 @@ function openParcel(id, from = state.parcels) {
       <legend class="field-label">${esc(t("carrier"))}</legend>
       <div class="chips">${carrierChoices(p.carrier)}</div>
     </fieldset>
-    <fieldset class="field">
-      <legend class="field-label">${esc(t("recipient"))}</legend>
-      <div class="chips">${neighbourChoices(p.neighbourId)}</div>
-      <input class="input" name="newName" placeholder="${esc(t("newNeighbourName"))}" hidden autocomplete="off">
-    </fieldset>
+    ${recipientField(p.neighbourName ?? "")}
     <label class="field">
       <span class="field-label">${esc(t("note"))}</span>
       <input class="input" name="note" value="${esc(p.note ?? "")}" placeholder="${esc(t("notePlaceholder"))}" autocomplete="off">
@@ -638,24 +640,18 @@ function openParcel(id, from = state.parcels) {
   </form>`);
 
   const form = $("#parcel-form");
-  form.addEventListener("change", (e) => {
-    if (e.target.name === "neighbour") form.newName.hidden = e.target.value !== "new";
-  });
+  wireRecipient(form);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      let neighbourId = form.neighbour.value || null;
-      if (neighbourId === "new") {
-        const name = form.newName.value.trim();
-        if (!name) return form.newName.focus();
-        neighbourId = (await api("/api/neighbours", { method: "POST", body: { name } })).id;
-      }
+      const name = form.recipient.value.trim();
       await api(`/api/parcels/${p.id}`, {
         method: "PUT",
         body: {
           tracking: form.tracking.value,
           carrier: form.carrier.value || "other",
-          neighbourId: neighbourId === null ? null : Number(neighbourId),
+          // Unchanged name: keep the neighbour, even if renamed meanwhile.
+          ...(name && name === p.neighbourName ? { neighbourId: p.neighbourId } : { recipient: name || null }),
           note: form.note.value,
         },
       });
@@ -805,32 +801,40 @@ function viewLedger(view) {
 
 // ---------------------------------------------------------------- door
 
-function viewDoor(view) {
-  const { width, height } = state.display;
+function doorPanel({ name, width, height, depth }) {
   const origin = location.origin;
   const token = state.display.protected ? "?token=…" : "";
+  const base = name ? `${origin}/display/${name}` : `${origin}/display`;
   const links = [
-    [t("doorPng"), `${origin}/display.png${token}`],
-    [t("doorJson"), `${origin}/display.json${token}`],
-    [t("doorPage"), `${origin}/display${token}`],
+    [t("doorPng"), `${base}.png${token}`],
+    [t("doorJson"), `${base}.json${token}`],
+    [t("doorPage"), `${base}${token}`],
   ];
+  const preview = new URLSearchParams({ r: state.revision });
+  if (name) preview.set("panel", name);
+  return `<section class="door-panel">
+    ${name ? `<h2>${esc(name)} <span class="muted">${width} × ${height}${depth ? `, ${depth} bit` : ""}</span></h2>` : ""}
+    <figure class="reader ${width > height ? "reader-wide" : ""}" style="--ratio: ${width} / ${height}">
+      <img src="/api/display.png?${preview}" width="${width}" height="${height}" alt="${esc(t("doorTitle"))}">
+    </figure>
+    <dl class="door-links">${links
+      .map(
+        ([label, url]) => `<div><dt>${esc(label)}</dt><dd><code>${esc(url)}</code><button class="btn btn-quiet btn-small" data-action="copy" data-text="${esc(url)}">${esc(t("copy"))}</button></dd></div>`,
+      )
+      .join("")}</dl>
+  </section>`;
+}
+
+function viewDoor(view) {
+  const { width, height, panels = [] } = state.display;
   view.innerHTML = `<section class="page">
     <header class="page-head">
       <h1>${esc(t("doorTitle"))}</h1>
       <p class="lede">${esc(t("doorText"))}</p>
     </header>
-    <figure class="reader" style="--ratio: ${width} / ${height}">
-      <img src="/api/display.png?r=${state.revision}" width="${width}" height="${height}" alt="${esc(t("doorTitle"))}">
-    </figure>
-    <section class="door-links">
-      <h2>${esc(t("doorLinks"))}</h2>
-      <dl>${links
-        .map(
-          ([label, url]) => `<div><dt>${esc(label)}</dt><dd><code>${esc(url)}</code><button class="btn btn-quiet btn-small" data-action="copy" data-text="${esc(url)}">${esc(t("copy"))}</button></dd></div>`,
-        )
-        .join("")}</dl>
-      ${state.display.protected ? `<p class="muted">${esc(t("doorTokenNote"))}</p>` : ""}
-    </section>
+    ${doorPanel({ name: null, width, height })}
+    ${panels.map(doorPanel).join("")}
+    ${state.display.protected ? `<p class="muted">${esc(t("doorTokenNote"))}</p>` : ""}
     ${
       state.me?.user
         ? `<p class="account muted">${esc(t("signedInAs", state.me.user))} <a class="link" href="${esc(state.me.logout)}">${esc(t("signOut"))}</a></p>`

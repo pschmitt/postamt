@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -17,6 +18,10 @@ pub struct Config {
     pub timezone: String,
     #[serde(default)]
     pub display: DisplayConfig,
+    /// More e-paper panels, by name: each shows the same page at its own
+    /// size, at `/display/<name>.png`. `[display]` is the default panel.
+    #[serde(default)]
+    pub displays: BTreeMap<String, PanelConfig>,
     #[serde(default)]
     pub tracking: TrackingConfig,
     /// Reading the recipient from a photo of the label.
@@ -44,6 +49,22 @@ pub struct DisplayConfig {
     pub footer: Option<String>,
     /// File holding a token that `/display*` requests must pass as `?token=`.
     pub token_file: Option<PathBuf>,
+}
+
+/// One more panel: its size and orientation; the content comes from
+/// `[display]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelConfig {
+    pub width: u32,
+    pub height: u32,
+    /// Clockwise rotation of the content: 0, 90, 180 or 270.
+    #[serde(default)]
+    pub rotate: u16,
+    /// PNG bits per pixel when the request does not say: 1, 4 or 8.
+    pub depth: Option<u8>,
+    /// "de" or "en"; `[display]`'s by default.
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -98,14 +119,31 @@ impl Config {
 
     fn validate(&self) -> anyhow::Result<()> {
         let d = &self.display;
-        if !matches!(d.rotate, 0 | 90 | 180 | 270) {
-            bail!("display.rotate must be 0, 90, 180 or 270");
-        }
-        if !(100..=4000).contains(&d.width) || !(100..=4000).contains(&d.height) {
-            bail!("display.width and display.height must be between 100 and 4000");
-        }
-        if !matches!(d.language.as_str(), "de" | "en") {
-            bail!("display.language must be \"de\" or \"en\"");
+        check_panel(
+            "display",
+            d.width,
+            d.height,
+            d.rotate,
+            Some(&d.language),
+            None,
+        )?;
+        for (name, p) in &self.displays {
+            if name.is_empty()
+                || name.len() > 32
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            {
+                bail!("display name {name:?}: use up to 32 of a-z, 0-9 and -");
+            }
+            check_panel(
+                &format!("displays.{name}"),
+                p.width,
+                p.height,
+                p.rotate,
+                p.language.as_deref(),
+                p.depth,
+            )?;
         }
         if let Some(postcode) = &self.tracking.postcode
             && (postcode.is_empty()
@@ -120,6 +158,23 @@ impl Config {
         jiff::tz::TimeZone::get(&self.timezone)
             .with_context(|| format!("unknown timezone {}", self.timezone))?;
         Ok(())
+    }
+
+    /// The page settings for a panel: `[display]` itself without a name,
+    /// else `[display]` at the named panel's size. None for an unknown name.
+    pub fn panel(&self, name: Option<&str>) -> Option<(DisplayConfig, Option<u8>)> {
+        let Some(name) = name else {
+            return Some((self.display.clone(), None));
+        };
+        let p = self.displays.get(name)?;
+        let mut d = self.display.clone();
+        d.width = p.width;
+        d.height = p.height;
+        d.rotate = p.rotate;
+        if let Some(language) = &p.language {
+            d.language.clone_from(language);
+        }
+        Some((d, p.depth))
     }
 
     /// The display token, read from `display.token_file`.
@@ -138,6 +193,29 @@ impl Config {
     }
 }
 
+fn check_panel(
+    what: &str,
+    width: u32,
+    height: u32,
+    rotate: u16,
+    language: Option<&str>,
+    depth: Option<u8>,
+) -> anyhow::Result<()> {
+    if !matches!(rotate, 0 | 90 | 180 | 270) {
+        bail!("{what}.rotate must be 0, 90, 180 or 270");
+    }
+    if !(100..=4000).contains(&width) || !(100..=4000).contains(&height) {
+        bail!("{what}.width and {what}.height must be between 100 and 4000");
+    }
+    if language.is_some_and(|l| !matches!(l, "de" | "en")) {
+        bail!("{what}.language must be \"de\" or \"en\"");
+    }
+    if depth.is_some_and(|d| !matches!(d, 1 | 4 | 8)) {
+        bail!("{what}.depth must be 1, 4 or 8");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +225,21 @@ mod tests {
         let text = include_str!("../examples/config.toml");
         let config: Config = toml::from_str(text).unwrap();
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn named_panels() {
+        let config: Config = toml::from_str(
+            "[display]\ntitle = \"Postamt\"\n[displays.flur]\nwidth = 800\nheight = 480\ndepth = 1\n",
+        )
+        .unwrap();
+        config.validate().unwrap();
+        let (d, depth) = config.panel(Some("flur")).unwrap();
+        assert_eq!((d.width, d.height, depth), (800, 480, Some(1)));
+        assert_eq!(d.title, "Postamt");
+        assert!(config.panel(Some("nope")).is_none());
+        let bad: Config = toml::from_str("[displays.Flur]\nwidth = 800\nheight = 480\n").unwrap();
+        assert!(bad.validate().is_err());
     }
 
     #[test]

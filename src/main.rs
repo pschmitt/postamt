@@ -44,9 +44,12 @@ enum Command {
     /// Write the door display as PNG (or SVG with a .svg name) and exit.
     RenderDisplay {
         output: PathBuf,
-        /// Bits per pixel: 1, 4 or 8.
-        #[arg(long, default_value_t = 8)]
-        depth: u8,
+        /// Bits per pixel: 1, 4 or 8 (default: the panel's, else 8).
+        #[arg(long)]
+        depth: Option<u8>,
+        /// A named panel from [displays.<name>].
+        #[arg(long)]
+        panel: Option<String>,
     },
 }
 
@@ -71,7 +74,11 @@ async fn main() -> anyhow::Result<()> {
             println!("configuration ok");
             Ok(())
         }
-        Command::RenderDisplay { output, depth } => render(config, &output, depth).await,
+        Command::RenderDisplay {
+            output,
+            depth,
+            panel,
+        } => render(config, &output, depth, panel.as_deref()).await,
         Command::Serve => serve(config).await,
     }
 }
@@ -116,13 +123,21 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn render(config: Config, output: &std::path::Path, depth: u8) -> anyhow::Result<()> {
+async fn render(
+    config: Config,
+    output: &std::path::Path,
+    depth: Option<u8>,
+    panel: Option<&str>,
+) -> anyhow::Result<()> {
+    let (display, panel_depth) = config
+        .panel(panel)
+        .with_context(|| format!("no display {panel:?} in the configuration"))?;
     let pool = store::open(&config.database).await?;
     let tz = jiff::tz::TimeZone::get(&config.timezone)?;
     let groups = store::display_groups(&pool).await?;
     let last_change = store::last_change(&pool).await?;
     let svg = display::svg(&display::Page {
-        config: &config.display,
+        config: &display,
         groups: &groups,
         last_change,
         tz: &tz,
@@ -130,7 +145,8 @@ async fn render(config: Config, output: &std::path::Path, depth: u8) -> anyhow::
     let bytes = if output.extension().is_some_and(|e| e == "svg") {
         svg.into_bytes()
     } else {
-        let depth = display::Depth::parse(Some(depth)).context("depth must be 1, 4 or 8")?;
+        let depth = display::Depth::parse(depth.or(panel_depth).or(Some(8)))
+            .context("depth must be 1, 4 or 8")?;
         display::png(&svg, depth)?
     };
     std::fs::write(output, bytes).with_context(|| format!("writing {}", output.display()))?;

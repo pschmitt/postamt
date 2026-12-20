@@ -32,11 +32,24 @@ scanning it again shows the parcel that is already there.
 
 When the codes are read, the app also takes one frame from the camera and
 sends it to `POST /api/recognise`. The server reads its text with Tesseract
-(`[ocr]` in the configuration) and looks for the neighbours' names and door
-labels in it, folding umlauts and accepting small reading errors. A neighbour
-is preselected only when one stands out; picking one by hand always wins.
-The photo is not stored; the log records only the number of words read and
-the match.
+(`[ocr]` in the configuration) and finds the address block: the line with a
+postcode and town, the street above it, and the name above that (skipping
+"c/o" lines and "An:", "Herrn", "Frau"). With `[tracking] postcode` set, the
+block with that postcode wins, so the sender's address is not taken.
+
+The name fills the recipient field; whatever is typed there by hand wins.
+On saving, a name seen before (every word found in the other, folding
+umlauts and allowing small reading errors) goes to that neighbour, and a new
+name creates one. Without a name in the address block, the names of known
+neighbours are looked for anywhere on the label. The photo is not stored;
+the log records only the number of words read and whether a name was found.
+
+## Letters
+
+Deutsche Post letters (Dialogpost, Frankit, Internetmarke) carry a binary
+DataMatrix that starts with `DEA`; it is kept as `DP` and the hex of its
+bytes. The franking ID printed under it (`06 2FE1 25A0 08 5000 0228`) can be
+typed in instead. Both are stored as Post letters without a tracking link.
 
 ## Tracking links
 

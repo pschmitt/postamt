@@ -36,10 +36,30 @@ With `display.token_file` set, every display endpoint needs `?token=…` or
 `postamt render-display door.png` writes the current image without a server,
 `render-display door.svg` the SVG.
 
+## More panels
+
+Each `[displays.<name>]` adds a panel with its own size, showing the same
+page; title, subtitle and footer come from `[display]`. The name uses a-z,
+0-9 and `-`. Its images are at `/display/<name>.png`, `.svg` and `.json`,
+the page at `/display/<name>`, and the app's door view shows each one.
+
+```toml
+[displays.flur]   # OpenDisplay 4.26" mono
+width = 800
+height = 480
+depth = 1         # PNG bits per pixel unless ?depth= says otherwise
+# rotate = 0
+# language = "en"
+```
+
+`postamt render-display flur.png --panel flur` renders one without a server.
+
 ## Kindle and OpenDisplay
 
 A Kindle with an OpenDisplay receiver
 ([homeassistant-kindle-opendisplay](https://github.com/pschmitt/homeassistant-kindle-opendisplay))
 gets its images from Home Assistant. Have Home Assistant fetch
 `/display.png` when `/display.json` reports a new `etag` and send it to the
-display. A Kindle with a browser can open `/display` instead.
+display. A Kindle with a browser can open `/display` instead. For an
+OpenDisplay panel, give it its own `[displays.<name>]` and fetch
+`/display/<name>.png`.

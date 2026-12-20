@@ -94,6 +94,16 @@ struct DisplayInfo {
     width: u32,
     height: u32,
     protected: bool,
+    /// The named panels ([displays.<name>]).
+    panels: Vec<PanelInfo>,
+}
+
+#[derive(Serialize)]
+struct PanelInfo {
+    name: String,
+    width: u32,
+    height: u32,
+    depth: Option<u8>,
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult<Overview> {
@@ -113,6 +123,17 @@ async fn overview(State(state): State<AppState>) -> ApiResult<Overview> {
             width: state.config.display.width,
             height: state.config.display.height,
             protected: state.display_token.is_some(),
+            panels: state
+                .config
+                .displays
+                .iter()
+                .map(|(name, p)| PanelInfo {
+                    name: name.clone(),
+                    width: p.width,
+                    height: p.height,
+                    depth: p.depth,
+                })
+                .collect(),
         },
     }))
 }
@@ -192,7 +213,9 @@ async fn classify(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RecogniseResponse {
-    /// The neighbour the label names, if one stands out.
+    /// The recipient's name: as known from earlier parcels, else as read.
+    name: Option<String>,
+    /// The neighbour that name stands for, if any.
     neighbour_id: Option<i64>,
 }
 
@@ -224,15 +247,23 @@ async fn recognise(
             )
         })?;
     let neighbours = store::neighbours(&state.pool).await?;
-    let found = crate::recognise::best_match(&text, &neighbours);
+    let read = crate::recognise::recipient_name(&text, state.config.tracking.postcode.as_deref());
+    // A name from the address block, recognised if seen before; without
+    // one, any known name anywhere on the label.
+    let known = match &read {
+        Some(name) => crate::recognise::same_person(name, &neighbours),
+        None => crate::recognise::best_match(&text, &neighbours)
+            .and_then(|m| neighbours.iter().find(|n| n.id == m.neighbour_id)),
+    };
     tracing::info!(
         words = text.split_whitespace().count(),
-        neighbour = ?found.as_ref().map(|m| m.neighbour_id),
-        score = ?found.as_ref().map(|m| m.score),
+        name_found = read.is_some(),
+        neighbour = ?known.map(|n| n.id),
         "label read"
     );
     Ok(Json(RecogniseResponse {
-        neighbour_id: found.map(|m| m.neighbour_id),
+        name: known.map(|n| n.name.clone()).or(read),
+        neighbour_id: known.map(|n| n.id),
     }))
 }
 

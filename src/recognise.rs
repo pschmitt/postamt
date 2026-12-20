@@ -1,11 +1,12 @@
 //! Who a parcel is for, read from a photo of its label: Tesseract reads the
-//! text, and the words are matched against the known neighbours only. A
-//! rough reading is enough for that, and nothing is matched that is not on
-//! the list. The photo is never stored.
+//! text, the recipient's name is taken from the address block (the line
+//! above the street above the postcode), and a name read before is
+//! recognised again despite small OCR errors. The photo is never stored.
 
 use std::{process::Stdio, sync::LazyLock, time::Duration};
 
 use anyhow::{Context, bail};
+use regex::Regex;
 use serde::Deserialize;
 use tokio::{io::AsyncWriteExt, process::Command, sync::Semaphore};
 
@@ -146,6 +147,105 @@ fn name_score(name: &str, label: &[String]) -> f32 {
     found / total
 }
 
+/// "10589 Berlin", "D-10589 Berlin": a German postcode and a town.
+static POSTCODE_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|[^0-9])(?:D[- ]?)?([0-9]{5})\s+\p{Lu}\p{L}{2,}").expect("postcode regex")
+});
+
+/// A street and house number ("Goslarer Ufer 5a", "Am Hof 12-14"), or a
+/// Packstation, Postfiliale or Postfach.
+static STREET_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:\p{L}{2,}.*\s[0-9]{1,4}\s?[a-z]?(?:\s*[-/]\s*[0-9]{1,4}\s?[a-z]?)?$|^(?:packstation|postfiliale|postfach|paketshop)\b)",
+    )
+    .expect("street regex")
+});
+
+/// "c/o Schmitt", "bei Schmitt", "z. Hd.": the delivery address, not the
+/// recipient.
+static CARE_OF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:c\s*/\s*o|bei|z\.?\s*hd\.?|zu\s+h(?:a|ä)nden)\b").expect("c/o regex")
+});
+
+/// "An:", "Empfänger:", "Herrn", "Frau": words before the name.
+static NAME_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:an|to|empf(?:a|ä)nger(?:in)?|recipient|ship\s+to|deliver\s+to)\s*:?\s+|(?:herrn?|frau|mr\.?|mrs\.?|ms\.?)\s+)+")
+        .expect("prefix regex")
+});
+
+/// A line as a name, or None if it does not look like one.
+fn clean_name(line: &str) -> Option<String> {
+    let line = NAME_PREFIX.replace(line.trim(), "");
+    let line = line.trim_matches(|c: char| !c.is_alphanumeric());
+    let name = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let letters = name.chars().filter(|c| c.is_alphabetic()).count();
+    let digits = name.chars().filter(char::is_ascii_digit).count();
+    let other = name
+        .chars()
+        .filter(|c| !c.is_alphanumeric() && *c != ' ')
+        .count();
+    let looks_like_a_name = letters >= 3
+        && name.chars().count() <= 60
+        && digits == 0
+        && other * 5 <= letters
+        && name.chars().next().is_some_and(char::is_uppercase);
+    looks_like_a_name.then_some(name)
+}
+
+/// The recipient's name from the label's address block. The sender's
+/// address is on the label too: the block with our own postcode wins, else
+/// the last one (the recipient is printed below the sender).
+pub fn recipient_name(text: &str, postcode: Option<&str>) -> Option<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let blocks: Vec<(usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            let code = POSTCODE_LINE.captures(l)?.get(1)?.as_str();
+            Some((i, code))
+        })
+        .collect();
+    let (at, _) = postcode
+        .and_then(|own| blocks.iter().rev().find(|(_, code)| *code == own))
+        .or_else(|| blocks.last())
+        .copied()?;
+    let mut street = false;
+    for line in lines[..at].iter().rev().take(4) {
+        if !street && STREET_LINE.is_match(line) {
+            street = true;
+            continue;
+        }
+        if CARE_OF.is_match(line) {
+            continue;
+        }
+        return clean_name(line);
+    }
+    None
+}
+
+/// The known neighbour a name read off a label stands for: every word of the
+/// one is found in the other, allowing for small OCR errors.
+pub fn same_person<'a>(name: &str, known: &'a [Neighbour]) -> Option<&'a Neighbour> {
+    let read = words(name);
+    known
+        .iter()
+        .map(|n| {
+            let score = [Some(n.name.as_str()), n.door_label.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(|k| name_score(k, &read).min(name_score(name, &words(k))))
+                .fold(0.0, f32::max);
+            (n, score)
+        })
+        .filter(|(_, score)| *score >= 0.8)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(n, _)| n)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
     pub neighbour_id: i64,
@@ -190,6 +290,52 @@ mod tests {
             in_stock: 0,
             last_parcel_at: None,
         }
+    }
+
+    #[test]
+    fn reads_the_recipient_from_the_address_block() {
+        // Tesseract's reading of an Amazon Logistics label.
+        let text = "MUC3\nPhilipp Schmitt und Bergmann\nGoslarer Ufer 5a\n10589 Berlin , Germany\nst\nDE6160204373\n[ SAME_DAY |";
+        assert_eq!(
+            recipient_name(text, Some("10589")).as_deref(),
+            Some("Philipp Schmitt und Bergmann")
+        );
+        assert_eq!(
+            recipient_name(text, None).as_deref(),
+            Some("Philipp Schmitt und Bergmann")
+        );
+    }
+
+    #[test]
+    fn skips_the_sender_and_care_of() {
+        let text = "Absender: Versandhaus GmbH\nIndustriestr. 4\n33330 Gütersloh\nDHL PAKET\nHerrn\nMax Mustermann\nc/o Schmitt\nGoslarer Ufer 5a\nD-10589 Berlin";
+        assert_eq!(
+            recipient_name(text, Some("10589")).as_deref(),
+            Some("Max Mustermann")
+        );
+        // Our postcode is not on it: the last block.
+        let other = text.replace("10589", "12345");
+        assert_eq!(
+            recipient_name(&other, Some("10589")).as_deref(),
+            Some("Max Mustermann")
+        );
+        assert_eq!(
+            recipient_name("An: Frau Aylin Kaya\nPackstation 117\n10589 Berlin", None).as_deref(),
+            Some("Aylin Kaya")
+        );
+        assert_eq!(recipient_name("no address here", None), None);
+        assert_eq!(recipient_name("DE6160204373\n10589 Berlin", None), None);
+    }
+
+    #[test]
+    fn recognises_a_known_name_again() {
+        let known = house();
+        assert_eq!(same_person("Aylin Kaya", &known).map(|n| n.id), Some(2));
+        assert_eq!(same_person("AYLIN KAYA", &known).map(|n| n.id), Some(2));
+        assert_eq!(same_person("Müller", &known).map(|n| n.id), Some(1));
+        // Same surname, someone else.
+        assert!(same_person("Max Wagner", &known).is_none());
+        assert!(same_person("Unbekannt Person", &known).is_none());
     }
 
     fn house() -> Vec<Neighbour> {

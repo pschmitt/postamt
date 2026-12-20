@@ -182,6 +182,8 @@ pub fn svg(page: &Page) -> String {
         (w, h)
     };
     let u = cw.min(ch * 0.74) / 1072.0;
+    // Small text stays readable on small 1-bit panels.
+    let small = |px: f64, min: f64| (px * u).max(min);
     let m = 64.0 * u;
     let ink = "#000";
     let grey = "#555";
@@ -234,7 +236,7 @@ pub fn svg(page: &Page) -> String {
             s,
             r#"<text x="{m}" y="{sy}" font-size="{fs}" font-weight="500" fill="{grey}">{t}</text>"#,
             sy = m + 172.0 * u,
-            fs = 34.0 * u,
+            fs = small(34.0, 15.0),
             t = esc(&fit(sub, 34)),
         );
     }
@@ -259,7 +261,7 @@ pub fn svg(page: &Page) -> String {
         let _ = write!(
             s,
             r#"<text x="{m}" y="{footer_y}" font-size="{fs}" font-weight="600" fill="{ink}">{t}</text>"#,
-            fs = 32.0 * u,
+            fs = small(32.0, 15.0),
             t = esc(&fit(footer, 46)),
         );
     }
@@ -268,7 +270,7 @@ pub fn svg(page: &Page) -> String {
             s,
             r#"<text x="{x}" y="{footer_y}" font-size="{fs}" font-weight="500" fill="{grey}" text-anchor="end">{label} {when}</text>"#,
             x = cw - m,
-            fs = 28.0 * u,
+            fs = small(28.0, 13.0),
             label = words.updated,
             when = changed.strftime("%d.%m. %H:%M"),
         );
@@ -324,8 +326,9 @@ pub fn svg(page: &Page) -> String {
                 ny = y + 92.0 * u,
                 nf = 84.0 * u,
                 name = esc(&fit(label, 20)),
-                dy = y + 138.0 * u,
-                df = 32.0 * u,
+                // Below the name, with room for the minimum detail size.
+                dy = y + 92.0 * u + (46.0 * u).max(small(32.0, 15.0) + 5.0),
+                df = small(32.0, 15.0),
                 detail = esc(&fit(&detail, 40)),
                 by = y + 30.0 * u,
                 bh = 108.0 * u,
@@ -336,7 +339,7 @@ pub fn svg(page: &Page) -> String {
                 cf = 72.0 * u,
                 count = g.count,
                 wy = y + 128.0 * u,
-                wf = 24.0 * u,
+                wf = small(24.0, 10.0),
                 word = (words.parcels)(g.count),
             );
             if i + 1 < shown || hidden > 0 {

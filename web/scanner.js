@@ -1,5 +1,5 @@
-// Camera barcode scanning. Uses the browser's BarcodeDetector where it exists
-// (Chrome on Android) and the bundled ZXing WebAssembly reader elsewhere.
+// Camera barcode scanning with the bundled ZXing WebAssembly reader in a Web
+// Worker; the browser's BarcodeDetector only where workers are missing.
 
 const FORMATS = [
   "code_128",
@@ -102,8 +102,26 @@ async function wasmDetector() {
   return new WorkerDetector().ready();
 }
 
+/// The ZXing reader in a worker first: Chrome's own BarcodeDetector (ML Kit
+/// on Android) hangs for good on some codes, such as the DataMatrix on
+/// Deutsche Post letters, and a new instance is just as stuck. The worker
+/// can be killed and replaced. The built-in reader only where there are no
+/// workers.
+async function bestDetector() {
+  if (typeof Worker === "function") {
+    try {
+      return await wasmDetector();
+    } catch {
+      // The reader would not load: the built-in one, if any.
+    }
+  }
+  const native = await nativeDetector();
+  if (native) return native;
+  throw new Error("no barcode reader");
+}
+
 export function detector() {
-  detectorPromise ??= (async () => (await nativeDetector()) ?? (await wasmDetector()))().catch((err) => {
+  detectorPromise ??= bestDetector().catch((err) => {
     // Not cached: the next call tries again.
     detectorPromise = undefined;
     throw err;

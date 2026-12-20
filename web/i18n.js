@@ -25,12 +25,14 @@ const de = {
   receiptNo: (nr) => `Nr. ${nr}`,
 
   scanHint: "Halte den Strichcode des Etiketts in den Rahmen.",
+  carriersRecognised: "Erkannte Versender",
   scanReaderFailed: "Der Strichcode-Leser ließ sich nicht laden. Prüfe die Verbindung und öffne den Scanner neu.",
   scanStarting: "Kamera wird gestartet …",
   scanNoCamera: "Ohne Kamerazugriff kann nicht gescannt werden. Erlaube die Kamera in den Browser-Einstellungen oder tippe die Nummer ein.",
   scanUnsupported: "Dieser Browser kann nicht auf die Kamera zugreifen. Tippe die Sendungsnummer ein.",
   typeNumber: "Nummer eintippen",
   torch: "Licht",
+  switchCamera: "Andere Kamera",
   close: "Schließen",
 
   receiveTitle: "Paket annehmen",
@@ -135,12 +137,14 @@ const en = {
   receiptNo: (nr) => `No. ${nr}`,
 
   scanHint: "Hold the label's barcode inside the frame.",
+  carriersRecognised: "Recognised carriers",
   scanReaderFailed: "The barcode reader did not load. Check the connection and open the scanner again.",
   scanStarting: "Starting the camera …",
   scanNoCamera: "Scanning needs the camera. Allow it in the browser settings, or type the number.",
   scanUnsupported: "This browser cannot use the camera. Type the tracking number.",
   typeNumber: "Type the number",
   torch: "Light",
+  switchCamera: "Other camera",
   close: "Close",
 
   receiveTitle: "Take in a parcel",

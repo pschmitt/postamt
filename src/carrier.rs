@@ -61,7 +61,7 @@ impl Carrier {
             Self::Amazon => "Amazon",
             Self::Ups => "UPS",
             Self::Gls => "GLS",
-            Self::Post => "Post",
+            Self::Post => "Deutsche Post",
             Self::Other => "",
         }
     }
@@ -127,7 +127,9 @@ pub fn tracking_link(carrier: &str, tracking: &str) -> Option<String> {
 /// letter's DataMatrix ("06 2FE1 25A0 08 5000 0228"), or the hex of a binary
 /// matrix code (see `normalize`).
 fn is_franking_id(t: &str) -> bool {
-    t.starts_with("DP") || (t.len() == 20 && t.bytes().all(|b| b.is_ascii_hexdigit()))
+    t.starts_with("DP")
+        || (t.starts_with("403") && t.contains('+'))
+        || (t.len() == 20 && t.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// The letter DataMatrix of Deutsche Post (Dialogpost, Frankit, Internet-
@@ -216,6 +218,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         rule(r"^DP[0-9A-F]{8,40}$", Post, &[], 75, 0),
         // Below the SSCC rule: 20 digits alone are more likely an SSCC.
         rule(r"^[0-9A-F]{20}$", Post, &[], 40, 0),
+        // GS1 routing code (AI 403) on Deutsche Post letters: no tracking
+        // number, but it says who carries it. The franking code wins.
+        rule(r"^403[0-9]{5,}\+[0-9]+$", Post, &[], 35, 0),
         // Other GS1 SSCCs: some carrier, but which one the code does not say.
         rule(r"^00[0-9]{18}$", Other, &[Dhl, Gls, Dpd], 45, 0),
         // DHL Paket's 12-digit number (Identcode).
@@ -340,6 +345,10 @@ mod tests {
         let best = classify(raw);
         assert_eq!(best.carrier, Carrier::Post);
         assert_eq!(best.tracking, "DP05062FE125A0");
+        // Its routing barcode alone, with the scanner's prefix.
+        let best = classify("]C140327610589+99000909010005");
+        assert_eq!(best.carrier, Carrier::Post);
+        assert_eq!(Carrier::Post.tracking_url(&best.tracking, None), None);
         // Registered letters keep their tracking page.
         assert!(Carrier::Post.tracking_url("RR123456789DE", None).is_some());
     }

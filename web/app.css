@@ -406,7 +406,9 @@ main {
 /* ------------------------------------------------------------ carriers */
 
 .carrier {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0.1rem 0.45rem;
   border-radius: 4px;
   font-family: var(--font-display);
@@ -425,6 +427,35 @@ main {
 .carrier-ups { --c-bg: #3b2416; --c-fg: #ffb500; }
 .carrier-gls { --c-bg: #0a1d8f; --c-fg: #ffd100; }
 .carrier-post { --c-bg: #ffcc00; --c-fg: #14213d; }
+
+.carrier-logo {
+  width: 1.05em;
+  height: 1.05em;
+  flex: none;
+  fill: currentColor;
+}
+
+.carrier-dhl .carrier-logo {
+  width: 4.3em;
+  height: 1em;
+}
+
+.chip .carrier-logo {
+  margin-right: 0.4rem;
+}
+
+.chip-carrier.carrier-dhl .carrier-logo {
+  width: 3.6em;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 /* ------------------------------------------------------------ stock */
 
@@ -1222,6 +1253,23 @@ body.scanning .tabbar {
   color: #fff;
 }
 
+.scanner-tools {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* The lens button carries the number of the camera in use. */
+.icon-btn-lens {
+  position: relative;
+}
+
+.lens-number {
+  position: absolute;
+  right: 0.2rem;
+  bottom: 0.15rem;
+  font: 700 0.7rem/1 var(--font);
+}
+
 .scanner-top .icon-btn[aria-pressed="true"] {
   background: #fff;
   color: #000;
@@ -1241,6 +1289,22 @@ body.scanning .tabbar {
   max-width: 22rem;
   font-weight: 600;
   text-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+}
+
+/* The carriers the scanner knows, in their own colours. */
+.scanner-carriers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scanner-carriers .carrier {
+  font-size: 0.85rem;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
 }
 
 @media (prefers-reduced-motion: reduce) {

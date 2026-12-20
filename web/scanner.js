@@ -65,8 +65,20 @@ export function detector() {
   return detectorPromise;
 }
 
+/// Throw the reader away, the WebAssembly module included: after a crash
+/// (a dense DataMatrix can make ZXing abort) every later read fails or hangs.
 function resetDetector() {
   detectorPromise = undefined;
+  window.BarcodeDetectionAPI?.purgeZXingModule?.();
+}
+
+/// One read, or a rejection when it takes longer than `ms`.
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("reader timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 export function cameraSupported() {
@@ -77,10 +89,12 @@ export function cameraSupported() {
 // one, then hands the whole set over: a label has several codes, and the
 // server picks the tracking number among them.
 export class Scanner {
-  constructor(video, onCodes, { settleMs = 700, onReaderError } = {}) {
+  constructor(video, onCodes, { settleMs = 700, onReaderError, onLost, deviceId } = {}) {
     this.video = video;
+    this.deviceId = deviceId;
     this.onCodes = onCodes;
     this.onReaderError = onReaderError;
+    this.onLost = onLost;
     this.failures = 0;
     this.settleMs = settleMs;
     this.stream = null;
@@ -95,19 +109,36 @@ export class Scanner {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
-        facingMode: { ideal: "environment" },
+        // A lens picked by hand, else the back camera.
+        ...(this.deviceId
+          ? { deviceId: { exact: this.deviceId } }
+          : { facingMode: { ideal: "environment" } }),
         width: { ideal: 1920 },
         height: { ideal: 1080 },
         // Labels are read up close.
         focusMode: { ideal: "continuous" },
       },
     });
+    // The system ended the stream (camera taken by another app, screen
+    // off): the owner starts a new one.
+    this.track?.addEventListener("ended", () => this.lose());
     this.video.srcObject = this.stream;
     this.video.setAttribute("playsinline", "");
     this.video.muted = true;
     await this.video.play();
     this.running = true;
     this.loop();
+  }
+
+  /// The cameras, once access was granted (before that they have no ids).
+  static async cameras() {
+    const devices = await navigator.mediaDevices.enumerateDevices?.().catch(() => []);
+    return (devices ?? []).filter((d) => d.kind === "videoinput" && d.deviceId);
+  }
+
+  /// The camera in use.
+  get currentDevice() {
+    return this.track?.getSettings?.().deviceId ?? this.deviceId;
   }
 
   get track() {
@@ -148,6 +179,12 @@ export class Scanner {
     this.paused = false;
   }
 
+  lose() {
+    if (!this.running) return;
+    this.stop();
+    this.onLost?.();
+  }
+
   stop() {
     this.running = false;
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -156,11 +193,23 @@ export class Scanner {
   }
 
   async loop() {
+    let lastTime = -1;
+    let frozenSince = 0;
     while (this.running) {
       const started = performance.now();
+      // A live stream's time always moves on; standing still for a few
+      // seconds means the camera stopped delivering frames.
+      const time = this.video.currentTime;
+      if (time !== lastTime) {
+        lastTime = time;
+        frozenSince = started;
+      } else if (started - frozenSince > 4000) {
+        this.lose();
+        return;
+      }
       if (!this.paused && this.video.readyState >= 2) {
         try {
-          const codes = await this.detector.detect(this.video);
+          const codes = await withTimeout(this.detector.detect(this.video), 2500);
           this.failures = 0;
           for (const c of codes) {
             const text = (c.rawValue || "").trim();
@@ -172,10 +221,10 @@ export class Scanner {
           }
         } catch {
           // A frame the reader could not handle; try the next one. When
-          // every frame fails for a while, the reader itself is broken:
-          // load it again.
+          // several fail in a row, the reader itself is broken (crashed
+          // or stuck on a code): load it again.
           this.failures += 1;
-          if (this.failures >= 20) {
+          if (this.failures >= 3) {
             this.failures = 0;
             resetDetector();
             try {

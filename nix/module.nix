@@ -71,6 +71,14 @@ in
           default = 4;
           description = "ONNX Runtime threads. More than a few is slower, not faster.";
         };
+        maxSide = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 1024;
+          description = ''
+            Photos are scaled to this many pixels on their long side. Address
+            text is large: 1024 reads as many labels as 1600, faster.
+          '';
+        };
       };
     };
 
@@ -118,6 +126,8 @@ in
           cfg.ocr.rapidocr.listen
           "--threads"
           (toString cfg.ocr.rapidocr.threads)
+          "--max-side"
+          (toString cfg.ocr.rapidocr.maxSide)
         ];
         DynamicUser = true;
         CacheDirectory = "postamt-rapidocr";

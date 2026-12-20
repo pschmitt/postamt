@@ -64,7 +64,7 @@ their text are then kept next to the database.
 - `rapidocr` sends the photo to `postamt-rapidocr`, a small service that
   runs RapidOCR: PaddleOCR's text detector and recogniser on ONNX Runtime.
   It finds text lines at an angle and in poor light and reads them in about
-  half a second. On 20 real label photos it read the address on 19, where
+  half a second on a fast CPU (about 1.5 s on a busy laptop CPU). On 20 real label photos it read the address on 19, where
   Tesseract managed 13. In NixOS, `services.postamt.ocr.engine = "rapidocr"`
   starts the service; elsewhere run `ocr/rapidocr-server.py` (`rapidocr` and
   `onnxruntime` from PyPI). When it does not answer, Tesseract reads.

@@ -30,7 +30,7 @@ def main():
     parser.add_argument(
         "--max-side",
         type=int,
-        default=1280,
+        default=1024,
         help="photos are scaled to this many pixels on their long side",
     )
     args = parser.parse_args()

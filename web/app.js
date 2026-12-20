@@ -387,7 +387,7 @@ async function onCodes(codes) {
   beep();
   vibrate(40);
   // The label is still in front of the camera: keep a frame for its text.
-  const photo = state.neighbours.length ? scanner?.snapshot().catch(() => null) : null;
+  const photo = scanner?.snapshot().catch(() => null) ?? null;
   try {
     const res = await api("/api/classify", { method: "POST", body: { codes } });
     if (!res.candidates.length) return scanner?.resume();

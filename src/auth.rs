@@ -378,6 +378,13 @@ fn is_public(path: &str) -> bool {
             | "/display.json"
     ) || path.starts_with("/icons/")
         || path.starts_with("/auth/oidc/")
+        // Named panels: /display/<name>[.png|.svg|.json].
+        || path.strip_prefix("/display/").is_some_and(|rest| {
+            !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        })
 }
 
 async fn require_auth(State(auth): State<Arc<Auth>>, req: Request, next: Next) -> Response {
@@ -760,6 +767,16 @@ mod tests {
             hex,
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn display_paths_are_public() {
+        assert!(is_public("/display.png"));
+        assert!(is_public("/display/flur.png"));
+        assert!(is_public("/display/flur"));
+        assert!(!is_public("/display/"));
+        assert!(!is_public("/display/../api/overview"));
+        assert!(!is_public("/api/display.png"));
     }
 
     #[test]

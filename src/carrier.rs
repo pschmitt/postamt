@@ -105,6 +105,18 @@ pub struct Classification {
 
 /// Upper-case, drop whitespace, separators and GS1 control characters.
 pub fn normalize(raw: &str) -> String {
+    // Scanners may prefix the AIM symbology identifier: "]" plus a code
+    // letter and a modifier, such as "]C1" for GS1-128 or "]d2" for GS1
+    // DataMatrix. It names the barcode type, not the data.
+    let raw = raw.trim_start();
+    let raw = match raw.as_bytes() {
+        [b']', letter, modifier, ..]
+            if letter.is_ascii_alphabetic() && modifier.is_ascii_alphanumeric() =>
+        {
+            &raw[3..]
+        }
+        _ => raw,
+    };
     let mut s: String = raw
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control() && *c != '-')
@@ -274,5 +286,17 @@ mod tests {
         for c in Carrier::ALL {
             assert_eq!(Carrier::parse(c.as_str()), Some(c));
         }
+    }
+
+    #[test]
+    fn strips_the_symbology_identifier() {
+        assert_eq!(normalize("]C100340434526312469842"), "00340434526312469842");
+        assert_eq!(
+            normalize("]d2JJD000390012345678901"),
+            "JJD000390012345678901"
+        );
+        let best = classify("]C100340434526312469842");
+        assert_eq!(best.carrier, Carrier::Dhl);
+        assert_eq!(best.tracking, "00340434526312469842");
     }
 }

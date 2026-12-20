@@ -269,9 +269,14 @@ fn name_above(
         if CARE_OF.is_match(line) {
             continue;
         }
-        if let Some(name) = clean_name(line) {
-            return Some(name);
+        // Specks and stray marks ("~ |", a lone house number) are skipped;
+        // the first line with real letters is the name or there is none: a
+        // garbled name line must not let the search climb to "GERMANY" or
+        // the carrier's heading.
+        if line.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+            continue;
         }
+        return clean_name(line);
     }
     None
 }
@@ -515,6 +520,9 @@ mod tests {
             Some("Anika Bergmann")
         );
         let text = "DHL KLEINPAKET\n/\\H!\nGoslarer Ufer\n3\n5a\nGoslarer Ufer";
+        assert_eq!(recipient_name(text, ours), None);
+        // A garbled name line: no name, not whatever is printed above it.
+        let text = "SRMANY\nAr\nitt\n/\\H!(:] H\"'(]YI.)M\nGoslarer Ufer\n3\n5a\nGoslarer Ufer\n1\n10589 Rerlin\nGERMANY";
         assert_eq!(recipient_name(text, ours), None);
         // A Dialogpost letter: the flat number on its own line.
         let text = "DV 08.26 0.36\nPhilipp Schmitt\n5a\nGoslarer Ufer 5 a\n10589 Berlin";

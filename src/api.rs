@@ -222,9 +222,10 @@ struct RecogniseResponse {
 /// A photo of the label (JPEG or PNG): who is it for?
 #[derive(Deserialize, Default)]
 struct RecogniseQuery {
-    /// The photo shows the name itself, not necessarily the address block.
+    /// The photo shows the name itself, not necessarily the address block
+    /// (`?name=1`).
     #[serde(default)]
-    name: bool,
+    name: Option<String>,
 }
 
 async fn recognise(
@@ -259,7 +260,8 @@ async fn recognise(
         postcode: state.config.tracking.postcode.as_deref(),
         street: ocr.street.as_deref(),
     };
-    let read = if query.name {
+    let name_only = query.name.is_some_and(|v| v != "0" && v != "false");
+    let read = if name_only {
         crate::recognise::any_name(&text, address)
     } else {
         crate::recognise::recipient_name(&text, address)

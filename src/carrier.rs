@@ -166,6 +166,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // DPD label barcode: % + postcode (7) + parcel number (14) + service (3) + country (3).
         rule(r"^%[0-9A-Z]{7}([0-9]{14})[0-9]{6}$", Dpd, &[], 100, 1),
         rule(r"^TBA[0-9]{12}$", Amazon, &[], 100, 0),
+        // Amazon Logistics Germany: "DE" and ten digits, printed under the
+        // address and in the DataMatrix beside it.
+        rule(r"^DE[0-9]{10}$", Amazon, &[], 95, 0),
         rule(r"^1Z[0-9A-Z]{16}$", Ups, &[], 100, 0),
         rule(r"^JJD[0-9]{10,22}$", Dhl, &[], 100, 0),
         rule(r"^JVGL[0-9]{10,20}$", Dhl, &[], 95, 0),
@@ -287,6 +290,20 @@ mod tests {
         let ranked = best([("12345123456789", 5), ("340434112233", 2)]);
         assert_eq!(ranked[0].tracking, "340434112233");
         assert_eq!(ranked[0].carrier, Carrier::Dhl);
+    }
+
+    #[test]
+    fn amazon_logistics_label() {
+        // Every code on an Amazon Logistics label: sort codes and the
+        // tracking number in a DataMatrix.
+        let ranked = best([
+            ("$JdjNJ", 4),
+            ("spLD1jkmjO5", 3),
+            ("DE6160204373", 1),
+            ("STJdjNJGb7_001_v", 2),
+        ]);
+        assert_eq!(ranked[0].tracking, "DE6160204373");
+        assert_eq!(ranked[0].carrier, Carrier::Amazon);
     }
 
     #[test]

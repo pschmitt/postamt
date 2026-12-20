@@ -813,6 +813,40 @@ $("#sheet").addEventListener("click", (e) => {
   if (e.target === e.currentTarget) closeSheet();
 });
 
+// A question before something that cannot be undone, above the sheet.
+// Resolves to true only for the confirm button; Escape, the backdrop and
+// Cancel resolve to false.
+function ask({ title, text, confirm }) {
+  const dialog = $("#ask");
+  dialog.innerHTML = `
+    <form method="dialog" class="ask-body">
+      <h2 id="ask-title">${esc(title)}</h2>
+      ${text ? `<p>${esc(text)}</p>` : ""}
+      <div class="ask-actions">
+        <button class="btn btn-quiet" value="cancel" autofocus>${esc(t("cancel"))}</button>
+        <button class="btn btn-danger" value="ok">${esc(confirm)}</button>
+      </div>
+    </form>`;
+  dialog.returnValue = "";
+  dialog.showModal();
+  $("[autofocus]", dialog)?.focus();
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      "close",
+      () => {
+        const ok = dialog.returnValue === "ok";
+        dialog.innerHTML = "";
+        resolve(ok);
+      },
+      { once: true },
+    );
+  });
+}
+
+$("#ask").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+
 let toastTimer;
 function toast(message, { action, onAction } = {}) {
   const el = $("#toast");
@@ -883,7 +917,7 @@ document.addEventListener("click", async (e) => {
       }
       return;
     case "delete-parcel":
-      if (!confirm(t("deleteParcelConfirm"))) return;
+      if (!(await ask({ title: t("deleteParcelTitle"), text: t("deleteParcelText"), confirm: t("delete") }))) return;
       closeSheet();
       await api(`/api/parcels/${id}`, { method: "DELETE" }).catch(() => toast(t("errorGeneric")));
       toast(t("deleted"));
@@ -898,7 +932,7 @@ document.addEventListener("click", async (e) => {
     case "edit-neighbour":
       return openNeighbour(id);
     case "archive-neighbour":
-      if (!confirm(t("archiveConfirm"))) return;
+      if (!(await ask({ title: t("archiveTitle"), text: t("archiveText"), confirm: t("archive") }))) return;
       try {
         await api(`/api/neighbours/${id}`, { method: "DELETE" });
         closeSheet();

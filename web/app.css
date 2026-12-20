@@ -826,6 +826,67 @@ label.field .field-label {
   }
 }
 
+/* ------------------------------------------------------------ ask */
+
+.ask {
+  border: 0;
+  padding: 0;
+  margin: auto;
+  width: min(100% - 2.5rem, 24rem);
+  background: var(--sheet);
+  color: var(--ink);
+  border-radius: var(--r-lg);
+  border-top: 4px solid var(--seal);
+}
+
+.ask[open] {
+  animation: ask-in 160ms ease-out;
+}
+
+.ask::backdrop {
+  background: rgb(16 26 46 / 0.55);
+}
+
+.ask-body {
+  padding: 1.25rem;
+}
+
+.ask-body h2 {
+  font-size: 1.6rem;
+  margin: 0 0 0.5rem;
+}
+
+.ask-body p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.ask-actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.ask-actions .btn {
+  flex: 1;
+}
+
+.btn-danger {
+  background: var(--seal);
+  color: var(--sheet);
+}
+
+.btn-danger:hover {
+  background: color-mix(in srgb, var(--seal) 88%, var(--ink));
+}
+
+@keyframes ask-in {
+  from {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+}
+
 @keyframes sheet-in {
   from {
     transform: translateY(24px);

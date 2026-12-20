@@ -7,6 +7,7 @@ const SHELL = [
   "/app.js?v=__VERSION__",
   "/i18n.js?v=__VERSION__",
   "/scanner.js?v=__VERSION__",
+  "/reader-worker.js?v=__VERSION__",
   "/manifest.webmanifest",
   "/icons/icon.svg?v=__VERSION__",
   "/fonts/Barlow-Regular.ttf",

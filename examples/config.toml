@@ -30,6 +30,11 @@ postcode = "12345"
 enable = true
 command = "tesseract"
 languages = "deu+eng"
+# The street all parcels go to: the recipient's name is printed above it.
+# street = "Musterstraße 1"
+# Keep the last N label photos and their text next to the database
+# (ocr-photos/), to see why a label was not read.
+# keep_photos = 0
 
 # OpenID Connect sign-in (Kanidm and others). Without [auth] the app is open
 # to anyone who reaches it. The door display (/display*) is never behind it.

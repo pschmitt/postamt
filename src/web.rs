@@ -41,6 +41,11 @@ const ASSETS: &[Asset] = &[
         "web/scanner.js",
         "text/javascript; charset=utf-8"
     ),
+    asset!(
+        "/reader-worker.js",
+        "web/reader-worker.js",
+        "text/javascript; charset=utf-8"
+    ),
     asset!("/i18n.js", "web/i18n.js", "text/javascript; charset=utf-8"),
     asset!("/sw.js", "web/sw.js", "text/javascript; charset=utf-8"),
     asset!(

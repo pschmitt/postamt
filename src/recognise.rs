@@ -21,6 +21,12 @@ pub struct OcrConfig {
     pub command: String,
     /// Tesseract languages, joined with "+".
     pub languages: String,
+    /// The street all parcels go to ("Goslarer Ufer 5a"): the name is
+    /// printed right above it.
+    pub street: Option<String>,
+    /// Keep the last this many label photos and their text next to the
+    /// database (in ocr-photos/), to see why a label was not read. 0: none.
+    pub keep_photos: usize,
 }
 
 impl Default for OcrConfig {
@@ -29,6 +35,8 @@ impl Default for OcrConfig {
             enable: true,
             command: "tesseract".into(),
             languages: "deu+eng".into(),
+            street: None,
+            keep_photos: 0,
         }
     }
 }
@@ -192,15 +200,87 @@ fn clean_name(line: &str) -> Option<String> {
     looks_like_a_name.then_some(name)
 }
 
-/// The recipient's name from the label's address block. The sender's
-/// address is on the label too: the block with our own postcode wins, else
-/// the last one (the recipient is printed below the sender).
-pub fn recipient_name(text: &str, postcode: Option<&str>) -> Option<String> {
+/// What is known about the address all parcels go to.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Address<'a> {
+    /// "10589".
+    pub postcode: Option<&'a str>,
+    /// The street, with or without the house number: "Goslarer Ufer 5a".
+    pub street: Option<&'a str>,
+}
+
+/// The first line that reads as a name, walking up from `at` (exclusive):
+/// c/o lines and OCR noise are skipped, a street line ends the search once a
+/// street was passed.
+fn name_above(lines: &[&str], at: usize, mut street_seen: bool) -> Option<String> {
+    for line in lines[..at].iter().rev().take(5) {
+        if STREET_LINE.is_match(line) {
+            if street_seen {
+                return None;
+            }
+            street_seen = true;
+            continue;
+        }
+        if CARE_OF.is_match(line) {
+            continue;
+        }
+        if let Some(name) = clean_name(line) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Whether a line holds our street: every word of it found, allowing for
+/// small OCR errors.
+fn is_our_street(line: &str, street: &str) -> bool {
+    let wanted: Vec<String> = words(street)
+        .into_iter()
+        .filter(|w| !w.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    let found = words(line);
+    // Short street words ("Ufer", "Weg") may be misread by a letter too.
+    let near = |w: &str| {
+        found.iter().any(|f| {
+            let d = edit_distance(w, f);
+            d == 0 || (w.chars().count() >= 4 && d <= 1) || (w.chars().count() >= 8 && d <= 2)
+        })
+    };
+    !wanted.is_empty() && wanted.iter().all(|w| near(w))
+}
+
+/// Same postcode, or one digit misread.
+fn near_postcode(code: &str, own: &str) -> bool {
+    code.len() == own.len()
+        && code
+            .bytes()
+            .zip(own.bytes())
+            .filter(|(a, b)| a != b)
+            .count()
+            <= 1
+}
+
+/// The recipient's name from the label's address block. Every parcel here
+/// goes to the same street, so the line above it is the best guess; else
+/// the block with our postcode (the sender's address is on the label too),
+/// else the last block (the recipient is printed below the sender).
+pub fn recipient_name(text: &str, address: Address) -> Option<String> {
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
+    if let Some(street) = address.street {
+        let found = lines
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, l)| is_our_street(l, street))
+            .find_map(|(i, _)| name_above(&lines, i, true));
+        if found.is_some() {
+            return found;
+        }
+    }
     let blocks: Vec<(usize, &str)> = lines
         .iter()
         .enumerate()
@@ -209,22 +289,17 @@ pub fn recipient_name(text: &str, postcode: Option<&str>) -> Option<String> {
             Some((i, code))
         })
         .collect();
-    let (at, _) = postcode
-        .and_then(|own| blocks.iter().rev().find(|(_, code)| *code == own))
+    let (at, _) = address
+        .postcode
+        .and_then(|own| {
+            blocks
+                .iter()
+                .rev()
+                .find(|(_, code)| near_postcode(code, own))
+        })
         .or_else(|| blocks.last())
         .copied()?;
-    let mut street = false;
-    for line in lines[..at].iter().rev().take(4) {
-        if !street && STREET_LINE.is_match(line) {
-            street = true;
-            continue;
-        }
-        if CARE_OF.is_match(line) {
-            continue;
-        }
-        return clean_name(line);
-    }
-    None
+    name_above(&lines, at, false)
 }
 
 /// The known neighbour a name read off a label stands for: every word of the
@@ -297,11 +372,18 @@ mod tests {
         // Tesseract's reading of an Amazon Logistics label.
         let text = "MUC3\nPhilipp Schmitt und Bergmann\nGoslarer Ufer 5a\n10589 Berlin , Germany\nst\nDE6160204373\n[ SAME_DAY |";
         assert_eq!(
-            recipient_name(text, Some("10589")).as_deref(),
+            recipient_name(
+                text,
+                Address {
+                    postcode: Some("10589"),
+                    street: None
+                }
+            )
+            .as_deref(),
             Some("Philipp Schmitt und Bergmann")
         );
         assert_eq!(
-            recipient_name(text, None).as_deref(),
+            recipient_name(text, Address::default()).as_deref(),
             Some("Philipp Schmitt und Bergmann")
         );
     }
@@ -310,21 +392,60 @@ mod tests {
     fn skips_the_sender_and_care_of() {
         let text = "Absender: Versandhaus GmbH\nIndustriestr. 4\n33330 Gütersloh\nDHL PAKET\nHerrn\nMax Mustermann\nc/o Schmitt\nGoslarer Ufer 5a\nD-10589 Berlin";
         assert_eq!(
-            recipient_name(text, Some("10589")).as_deref(),
+            recipient_name(
+                text,
+                Address {
+                    postcode: Some("10589"),
+                    street: None
+                }
+            )
+            .as_deref(),
             Some("Max Mustermann")
         );
         // Our postcode is not on it: the last block.
         let other = text.replace("10589", "12345");
         assert_eq!(
-            recipient_name(&other, Some("10589")).as_deref(),
+            recipient_name(
+                &other,
+                Address {
+                    postcode: Some("10589"),
+                    street: None
+                }
+            )
+            .as_deref(),
             Some("Max Mustermann")
         );
         assert_eq!(
-            recipient_name("An: Frau Aylin Kaya\nPackstation 117\n10589 Berlin", None).as_deref(),
+            recipient_name(
+                "An: Frau Aylin Kaya\nPackstation 117\n10589 Berlin",
+                Address::default()
+            )
+            .as_deref(),
             Some("Aylin Kaya")
         );
-        assert_eq!(recipient_name("no address here", None), None);
-        assert_eq!(recipient_name("DE6160204373\n10589 Berlin", None), None);
+        assert_eq!(recipient_name("no address here", Address::default()), None);
+        assert_eq!(
+            recipient_name("DE6160204373\n10589 Berlin", Address::default()),
+            None
+        );
+    }
+
+    #[test]
+    fn finds_the_name_by_our_street() {
+        let ours = Address {
+            postcode: Some("10589"),
+            street: Some("Goslarer Ufer 5a"),
+        };
+        // Postcode line garbled, noise between name and street.
+        let text = "DHL\nAylin Kaya\n~ |\nGoslarer Ufcr 5a\n1O58g Berl1n";
+        assert_eq!(recipient_name(text, ours).as_deref(), Some("Aylin Kaya"));
+        // One digit of the postcode misread, no street setting.
+        let text = "Jonas Wagner\nGoslarer Ufer 5a\n10539 Berlin";
+        let pc = Address {
+            postcode: Some("10589"),
+            street: None,
+        };
+        assert_eq!(recipient_name(text, pc).as_deref(), Some("Jonas Wagner"));
     }
 
     #[test]

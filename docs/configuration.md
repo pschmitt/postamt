@@ -16,10 +16,12 @@ with their defaults.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `tracking.postcode` | none | Postcode added to DHL tracking links. |
+| `tracking.postcode` | none | Postcode added to DHL tracking links; also finds the recipient's address block on a label. |
 | `ocr.enable` | `true` | Read the recipient from a photo of the label. |
 | `ocr.command` | `tesseract` | The Tesseract binary (the NixOS module sets one with German and English). |
 | `ocr.languages` | `deu+eng` | Tesseract languages. |
+| `ocr.street` | none | The street all parcels go to; the name above it is the recipient. |
+| `ocr.keep_photos` | `0` | Keep the last N label photos and their text in `ocr-photos/` next to the database (mode 0700). |
 
 See [Scanning](scanning.md).
 

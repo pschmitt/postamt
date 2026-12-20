@@ -18,16 +18,6 @@ const FORMATS = [
 
 let detectorPromise;
 
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error(`could not load ${src}`));
-    document.head.append(s);
-  });
-}
-
 async function nativeDetector() {
   if (!("BarcodeDetector" in window)) return null;
   try {
@@ -41,19 +31,75 @@ async function nativeDetector() {
   }
 }
 
+/// The ZXing WebAssembly reader in a Web Worker (see reader-worker.js): a
+/// read that hangs or crashes ends the worker, never the page.
+class WorkerDetector {
+  constructor() {
+    this.nextId = 0;
+    this.pending = new Map();
+    this.spawn();
+  }
+
+  spawn() {
+    this.worker?.terminate();
+    for (const p of this.pending.values()) p.reject(new Error("reader restarted"));
+    this.pending.clear();
+    this.worker = new Worker("/reader-worker.js?v=__VERSION__");
+    this.worker.onmessage = (e) => {
+      const p = this.pending.get(e.data.id);
+      if (!p) return;
+      this.pending.delete(e.data.id);
+      if (e.data.error) p.reject(new Error(e.data.error));
+      else p.resolve(e.data.codes);
+    };
+    // The worker itself failed (script missing, crashed): fail what waits.
+    this.worker.onerror = () => {
+      for (const p of this.pending.values()) p.reject(new Error("reader failed"));
+      this.pending.clear();
+    };
+  }
+
+  call(frame, ms) {
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        // Stuck on this frame: a fresh worker for the next one.
+        this.spawn();
+        reject(new Error("reader timed out"));
+      }, ms);
+      this.pending.set(id, {
+        resolve: (codes) => {
+          clearTimeout(timer);
+          resolve(codes);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+      this.worker.postMessage({ id, frame, formats: FORMATS }, frame ? [frame] : []);
+    });
+  }
+
+  /// Loads the reader; a failed download fails here, not on every frame.
+  async ready() {
+    await this.call(null, 20000);
+    return this;
+  }
+
+  async detect(video) {
+    const frame = await createImageBitmap(video);
+    return this.call(frame, 2500);
+  }
+
+  terminate() {
+    this.worker?.terminate();
+  }
+}
+
 async function wasmDetector() {
-  if (!window.BarcodeDetectionAPI) await loadScript("/vendor/barcode-detector/ponyfill.js?v=__VERSION__");
-  const api = window.BarcodeDetectionAPI;
-  // Load and compile the reader now: a failed download then fails here,
-  // instead of every frame failing in silence. A fresh overrides object
-  // makes the ponyfill load it again after an earlier failure.
-  const overrides = {
-    locateFile: (path, prefix) =>
-      path.endsWith(".wasm") ? "/vendor/barcode-detector/zxing_reader.wasm?v=__VERSION__" : prefix + path,
-  };
-  if (api.prepareZXingModule) await api.prepareZXingModule({ overrides, fireImmediately: true });
-  else api.setZXingModuleOverrides(overrides);
-  return new api.BarcodeDetector({ formats: FORMATS });
+  return new WorkerDetector().ready();
 }
 
 export function detector() {
@@ -65,11 +111,12 @@ export function detector() {
   return detectorPromise;
 }
 
-/// Throw the reader away, the WebAssembly module included: after a crash
-/// (a dense DataMatrix can make ZXing abort) every later read fails or hangs.
+/// Throw the reader away: after a crash (a dense DataMatrix can make ZXing
+/// abort) every later read fails or hangs.
 function resetDetector() {
+  const old = detectorPromise;
   detectorPromise = undefined;
-  window.BarcodeDetectionAPI?.purgeZXingModule?.();
+  old?.then((d) => d.terminate?.()).catch(() => {});
 }
 
 /// One read, or a rejection when it takes longer than `ms`.
@@ -179,20 +226,42 @@ export class Scanner {
   async setTorch(on) {
     if (!this.torchAvailable) return false;
     await this.track.applyConstraints({ advanced: [{ torch: on }] });
+    this.torchOn = on;
     return true;
   }
 
-  // The current camera frame as a JPEG, at most `maxSide` pixels on its
-  // long side: for reading the label's text.
-  async snapshot(maxSide = 1600) {
+  // A still photo at the camera's full resolution, for reading the label's
+  // text: a video frame is too coarse for the address block. Null when the
+  // browser cannot take one.
+  async photo() {
+    if (!("ImageCapture" in window) || !this.track) return null;
+    try {
+      const capture = new ImageCapture(this.track);
+      const caps = await capture.getPhotoCapabilities().catch(() => null);
+      // No flash: it blinds the label's glossy foil. The torch, if on, stays.
+      const settings = !this.torchOn && caps?.fillLightMode?.includes("off") ? { fillLightMode: "off" } : {};
+      const blob = await withTimeout(capture.takePhoto(settings), 4000);
+      return await createImageBitmap(blob);
+    } catch {
+      return null;
+    }
+  }
+
+  // The label as a JPEG, at most `maxSide` pixels on its long side: a still
+  // photo where possible, else the current video frame.
+  async snapshot(maxSide = 2400) {
     const v = this.video;
-    if (!v.videoWidth) return null;
-    const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+    const still = await this.photo();
+    const width = still?.width ?? v.videoWidth;
+    const height = still?.height ?? v.videoHeight;
+    if (!width) return null;
+    const scale = Math.min(1, maxSide / Math.max(width, height));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(v.videoWidth * scale);
-    canvas.height = Math.round(v.videoHeight * scale);
-    canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
-    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    canvas.getContext("2d").drawImage(still ?? v, 0, 0, canvas.width, canvas.height);
+    still?.close();
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
   }
 
   pause() {
@@ -236,7 +305,7 @@ export class Scanner {
       }
       if (!this.paused && this.video.readyState >= 2) {
         try {
-          const codes = await withTimeout(this.detector.detect(this.video), 2500);
+          const codes = await withTimeout(this.detector.detect(this.video), 3000);
           this.failures = 0;
           for (const c of codes) {
             const text = (c.rawValue || "").trim();

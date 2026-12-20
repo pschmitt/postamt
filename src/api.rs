@@ -247,7 +247,22 @@ async fn recognise(
             )
         })?;
     let neighbours = store::neighbours(&state.pool).await?;
-    let read = crate::recognise::recipient_name(&text, state.config.tracking.postcode.as_deref());
+    let address = crate::recognise::Address {
+        postcode: state.config.tracking.postcode.as_deref(),
+        street: ocr.street.as_deref(),
+    };
+    let read = crate::recognise::recipient_name(&text, address);
+    if ocr.keep_photos > 0 {
+        let dir = state
+            .config
+            .database
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("ocr-photos");
+        if let Err(err) = keep_photo(&dir, ocr.keep_photos, &body, &text, read.as_deref()) {
+            tracing::warn!(%err, "keeping the label photo failed");
+        }
+    }
     // A name from the address block, recognised if seen before; without
     // one, any known name anywhere on the label.
     let known = match &read {
@@ -265,6 +280,51 @@ async fn recognise(
         name: known.map(|n| n.name.clone()).or(read),
         neighbour_id: known.map(|n| n.id),
     }))
+}
+
+/// For finding out why labels are not read: the photo, Tesseract's text
+/// and the name found, the newest `keep` of each.
+fn keep_photo(
+    dir: &std::path::Path,
+    keep: usize,
+    photo: &[u8],
+    text: &str,
+    name: Option<&str>,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let stamp = jiff::Timestamp::now().as_millisecond();
+    let ext = if photo.starts_with(b"\x89PNG") {
+        "png"
+    } else {
+        "jpg"
+    };
+    for (file, bytes) in [
+        (format!("{stamp}.{ext}"), photo.to_vec()),
+        (
+            format!("{stamp}.txt"),
+            format!("name: {}\n---\n{text}", name.unwrap_or("-")).into_bytes(),
+        ),
+    ] {
+        let path = dir.join(file);
+        std::fs::write(&path, bytes)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    let mut stamps: Vec<String> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| n.strip_suffix(".txt").map(str::to_owned))
+        .collect();
+    stamps.sort_by_key(|s| s.parse::<i64>().unwrap_or(0));
+    let excess = stamps.len().saturating_sub(keep);
+    for old in &stamps[..excess] {
+        for ext in ["txt", "jpg", "png"] {
+            let _ = std::fs::remove_file(dir.join(format!("{old}.{ext}")));
+        }
+    }
+    Ok(())
 }
 
 async fn receive(

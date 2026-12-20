@@ -30,12 +30,15 @@ scanning it again shows the parcel that is already there.
 
 ## Recipient from the label
 
-When the codes are read, the app also takes one frame from the camera and
-sends it to `POST /api/recognise`. The server reads its text with Tesseract
-(`[ocr]` in the configuration) and finds the address block: the line with a
-postcode and town, the street above it, and the name above that (skipping
-"c/o" lines and "An:", "Herrn", "Frau"). With `[tracking] postcode` set, the
-block with that postcode wins, so the sender's address is not taken.
+When the codes are read, the app also takes a still photo at the camera's
+full resolution (the video frame where the browser cannot) and sends it to
+`POST /api/recognise`. The server reads its text with Tesseract (`[ocr]` in
+the configuration) and finds the address block. With `ocr.street` set, the
+name is the line above that street. Otherwise, or if the street is not
+found, it is the line above the street above the postcode line; with
+`[tracking] postcode` set, the block with that postcode (one digit may be
+misread) wins, so the sender's address is not taken. "c/o" lines, "An:",
+"Herrn", "Frau" and OCR noise are skipped.
 
 The name fills the recipient field; whatever is typed there by hand wins.
 On saving, a name seen before (every word found in the other, folding
@@ -43,6 +46,8 @@ umlauts and allowing small reading errors) goes to that neighbour, and a new
 name creates one. Without a name in the address block, the names of known
 neighbours are looked for anywhere on the label. The photo is not stored;
 the log records only the number of words read and whether a name was found.
+To see why labels are not read, set `ocr.keep_photos`: the newest photos and
+their text are then kept next to the database.
 
 ## Letters
 

@@ -460,13 +460,16 @@ function viewScan(view) {
 async function onCodes(codes) {
   beep();
   vibrate(40);
-  // The label is still in front of the camera: keep a frame for its text.
-  const photo = scanner?.snapshot().catch(() => null) ?? null;
+  // The label is still in front of the camera: photograph it and send it
+  // off right away, while the codes are classified, not after.
+  const reading = scanner ? readPhoto(scanner.snapshot().catch(() => null)) : null;
+  // Not awaited when the parcel is known or nothing was recognised.
+  reading?.catch(() => {});
   try {
     const res = await api("/api/classify", { method: "POST", body: { codes } });
     if (!res.candidates.length) return scanner?.resume();
     openReceive(res);
-    if (!res.existing && photo) recogniseRecipient($("#receive-form"), photo);
+    if (!res.existing && reading) recogniseRecipient($("#receive-form"), reading);
   } catch {
     toast(t("errorGeneric"));
     scanner?.resume();
@@ -475,10 +478,25 @@ async function onCodes(codes) {
 
 // Read the recipient from the label's photo on the server and preselect
 // them, unless someone already picked one.
-/// Reads the recipient from a photo: the label photo taken while scanning,
-/// or (`nameOnly`) a photo the user took of the name itself, which also
-/// replaces a name already chosen.
-async function recogniseRecipient(form, photoPromise, { nameOnly = false } = {}) {
+/// Sends a photo to be read; resolves to `{name, neighbourId}`, or null when
+/// there is no photo. Rejects when the server cannot read it.
+async function readPhoto(photoPromise, { nameOnly = false } = {}) {
+  const photo = await photoPromise;
+  if (!photo) return null;
+  const res = await fetch(nameOnly ? "/api/recognise?name=1" : "/api/recognise", {
+    method: "POST",
+    headers: { "content-type": photo.type || "image/jpeg" },
+    body: photo,
+    credentials: "same-origin",
+  });
+  if (!res.ok) throw new Error(`recognise: ${res.status}`);
+  return res.json();
+}
+
+/// Shows the recipient read from a photo (`readPhoto`): the label photo
+/// taken while scanning, or (`nameOnly`) a photo the user took of the name
+/// itself, which also replaces a name already chosen.
+async function recogniseRecipient(form, reading, { nameOnly = false } = {}) {
   const hint = form && $(".recipient-hint", form);
   if (!hint) return;
   const run = (form.dataset.reading = String(Number(form.dataset.reading ?? 0) + 1));
@@ -504,17 +522,14 @@ async function recogniseRecipient(form, photoPromise, { nameOnly = false } = {})
     form.removeEventListener("click", onPick);
   };
   try {
-    const photo = await photoPromise;
-    if (!photo) throw new Error("no photo");
-    const res = await fetch(nameOnly ? "/api/recognise?name=1" : "/api/recognise", {
-      method: "POST",
-      headers: { "content-type": photo.type || "image/jpeg" },
-      body: photo,
-      credentials: "same-origin",
-    });
-    const data = res.ok ? await res.json() : null;
+    const data = await reading;
     if (!current()) return;
     done();
+    // No photo at all (the camera would not take one): nothing to say.
+    if (data === null && !nameOnly) {
+      hint.hidden = true;
+      return;
+    }
     if (!data?.name) {
       hint.textContent = t(nameOnly ? "nameUnreadable" : "labelUnreadable");
       return;
@@ -583,7 +598,12 @@ function wireRecipient(form) {
     if (e.target.dataset?.action !== "photo-name") return;
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (file) recogniseRecipient(form, shrinkPhoto(file).catch(() => file), { nameOnly: true });
+    if (!file) return;
+    const reading = readPhoto(
+      shrinkPhoto(file).catch(() => file),
+      { nameOnly: true },
+    );
+    recogniseRecipient(form, reading, { nameOnly: true });
   });
   form.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-action=pick-recipient]");

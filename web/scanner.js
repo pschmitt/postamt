@@ -254,7 +254,7 @@ export class Scanner {
 
   // The label as a JPEG, at most `maxSide` pixels on its long side: a still
   // photo where possible, else the current video frame.
-  async snapshot(maxSide = 4000) {
+  async snapshot(maxSide = 3000) {
     const v = this.video;
     const still = await this.photo();
     const width = still?.width ?? v.videoWidth;

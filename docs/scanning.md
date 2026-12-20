@@ -40,6 +40,12 @@ found, it is the line above the street above the postcode line; with
 misread) wins, so the sender's address is not taken. "c/o" lines, "An:",
 "Herrn", "Frau" and OCR noise are skipped.
 
+When the label photo gives no name, the camera button next to "Für" opens
+the phone's camera app: a close, focused photo of just the name. The server
+then takes the address block's name if the photo shows one, else the first
+line that reads as a name (`POST /api/recognise?name=1`). Carrier and
+product words ("DHL", "Kleinpaket") and our own street are never names.
+
 The name fills the recipient field; whatever is typed there by hand wins.
 On saving, a name seen before (every word found in the other, folding
 umlauts and allowing small reading errors) goes to that neighbour, and a new

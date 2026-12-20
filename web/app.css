@@ -393,6 +393,83 @@ main {
   margin-top: 0.7rem;
 }
 
+.recipient-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.recipient-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Same footing as the field next to it. */
+.recipient-photo {
+  flex: none;
+  width: 3rem;
+  height: auto;
+  min-height: 3rem;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  border-bottom: 2px solid var(--ink);
+  background: var(--field);
+}
+
+.recipient-photo:focus-within {
+  outline: 2px solid var(--stamp);
+  outline-offset: 2px;
+}
+
+.recipient-hint.reading {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--ink);
+}
+
+.ocr-anim {
+  width: 2rem;
+  height: 1.5rem;
+  flex: none;
+  overflow: visible;
+}
+
+.ocr-label {
+  fill: var(--sheet);
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+}
+
+.ocr-lines {
+  stroke: var(--ink-2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+
+/* The scan line runs down the label and back while the server reads. */
+.ocr-sweep {
+  fill: var(--stamp);
+  opacity: 0.85;
+  animation: ocr-sweep 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes ocr-sweep {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(13.8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ocr-sweep {
+    animation: none;
+    transform: translateY(6.9px);
+  }
+}
+
 .recipient-hint.found {
   color: var(--stamp);
   font-weight: 600;

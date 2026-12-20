@@ -466,7 +466,7 @@ async function onCodes(codes) {
     const res = await api("/api/classify", { method: "POST", body: { codes } });
     if (!res.candidates.length) return scanner?.resume();
     openReceive(res);
-    if (!res.existing && photo) recogniseRecipient(photo);
+    if (!res.existing && photo) recogniseRecipient($("#receive-form"), photo);
   } catch {
     toast(t("errorGeneric"));
     scanner?.resume();
@@ -475,39 +475,58 @@ async function onCodes(codes) {
 
 // Read the recipient from the label's photo on the server and preselect
 // them, unless someone already picked one.
-async function recogniseRecipient(photoPromise) {
-  const form = $("#receive-form");
+/// Reads the recipient from a photo: the label photo taken while scanning,
+/// or (`nameOnly`) a photo the user took of the name itself, which also
+/// replaces a name already chosen.
+async function recogniseRecipient(form, photoPromise, { nameOnly = false } = {}) {
   const hint = form && $(".recipient-hint", form);
   if (!hint) return;
+  const run = (form.dataset.reading = String(Number(form.dataset.reading ?? 0) + 1));
+  const current = () => form.isConnected && form.dataset.reading === run;
   let picked = false;
-  form.addEventListener("input", (e) => {
-    if (e.target.name === "recipient") picked = true;
-  });
-  form.addEventListener("click", (e) => {
-    if (e.target.closest("[data-action=pick-recipient]")) picked = true;
-  });
+  const onPick = (e) => {
+    if (e.target.name === "recipient" || e.target.closest?.("[data-action=pick-recipient]")) picked = true;
+  };
+  form.addEventListener("input", onPick);
+  form.addEventListener("click", onPick);
   hint.hidden = false;
-  hint.textContent = t("readingLabel");
+  hint.classList.remove("found");
+  // A label with a scan line running over its address: the server is reading.
+  hint.classList.add("reading");
+  hint.innerHTML = `<svg class="ocr-anim" viewBox="0 0 32 24" aria-hidden="true">
+      <rect class="ocr-label" x="1.5" y="1.5" width="29" height="21" rx="2.5"/>
+      <path class="ocr-lines" d="M6 8h14M6 12h18M6 16h11"/>
+      <rect class="ocr-sweep" x="3" y="4" width="26" height="2.2" rx="1.1"/>
+    </svg><span>${esc(t("readingLabel"))}</span>`;
+  const done = () => {
+    hint.classList.remove("reading");
+    form.removeEventListener("input", onPick);
+    form.removeEventListener("click", onPick);
+  };
   try {
     const photo = await photoPromise;
     if (!photo) throw new Error("no photo");
-    const res = await fetch("/api/recognise", {
+    const res = await fetch(nameOnly ? "/api/recognise?name=1" : "/api/recognise", {
       method: "POST",
       headers: { "content-type": photo.type || "image/jpeg" },
       body: photo,
       credentials: "same-origin",
     });
     const data = res.ok ? await res.json() : null;
-    if (!form.isConnected) return;
+    if (!current()) return;
+    done();
     if (!data?.name) {
-      hint.textContent = t("labelUnreadable");
+      hint.textContent = t(nameOnly ? "nameUnreadable" : "labelUnreadable");
       return;
     }
     hint.textContent = t(data.neighbourId ? "fromLabelKnown" : "fromLabel");
     hint.classList.add("found");
-    if (!picked || !form.recipient.value.trim()) setRecipient(form, data.name);
+    if (nameOnly || !picked || !form.recipient.value.trim()) setRecipient(form, data.name);
   } catch {
-    if (form.isConnected) hint.hidden = true;
+    if (!current()) return;
+    done();
+    hint.hidden = !nameOnly;
+    if (nameOnly) hint.textContent = t("nameUnreadable");
   }
 }
 
@@ -519,7 +538,14 @@ function recipientField(name = "") {
     .slice(0, 6);
   return `<div class="field recipient-field">
     <label class="field-label" for="recipient">${esc(t("recipient"))}</label>
-    <input class="input" id="recipient" name="recipient" value="${esc(name)}" list="recipient-names" placeholder="${esc(t("recipientPlaceholder"))}" autocomplete="off" autocapitalize="words" spellcheck="false">
+    <div class="recipient-row">
+      <input class="input" id="recipient" name="recipient" value="${esc(name)}" list="recipient-names" placeholder="${esc(t("recipientPlaceholder"))}" autocomplete="off" autocapitalize="words" spellcheck="false">
+      <label class="icon-btn recipient-photo" title="${esc(t("photoName"))}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9 12.5h6M9 15h4"/></svg>
+        <span class="visually-hidden">${esc(t("photoName"))}</span>
+        <input type="file" accept="image/*" capture="environment" data-action="photo-name" hidden>
+      </label>
+    </div>
     <p class="recipient-hint" role="status" hidden></p>
     <datalist id="recipient-names">${state.neighbours.map((n) => `<option value="${esc(n.name)}">`).join("")}</datalist>
     ${
@@ -539,7 +565,26 @@ function setRecipient(form, name) {
   }
 }
 
+/// A photo from the camera app as a JPEG of at most `maxSide` pixels: the
+/// name only needs to be legible, and a phone photo is 10 MB and more.
+async function shrinkPhoto(file, maxSide = 3000) {
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+}
+
 function wireRecipient(form) {
+  form.addEventListener("change", (e) => {
+    if (e.target.dataset?.action !== "photo-name") return;
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) recogniseRecipient(form, shrinkPhoto(file).catch(() => file), { nameOnly: true });
+  });
   form.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-action=pick-recipient]");
     if (!chip) return;

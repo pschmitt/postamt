@@ -181,8 +181,42 @@ static NAME_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         .expect("prefix regex")
 });
 
+/// Words printed on labels that are never part of a name: carriers,
+/// products, label headings.
+const LABEL_WORDS: &[&str] = &[
+    "absender",
+    "amazon",
+    "dhl",
+    "dpd",
+    "express",
+    "gls",
+    "gogreen",
+    "hermes",
+    "kleinpaket",
+    "paket",
+    "packet",
+    "parcel",
+    "post",
+    "prime",
+    "retoure",
+    "sendung",
+    "sendungsnummer",
+    "shipment",
+    "tracking",
+    "ups",
+    "warenpost",
+    "germany",
+    "deutschland",
+];
+
 /// A line as a name, or None if it does not look like one.
 fn clean_name(line: &str) -> Option<String> {
+    if line
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| LABEL_WORDS.contains(&w.to_lowercase().as_str()))
+    {
+        return None;
+    }
     let line = NAME_PREFIX.replace(line.trim(), "");
     let line = line.trim_matches(|c: char| !c.is_alphanumeric());
     let name = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -212,8 +246,19 @@ pub struct Address<'a> {
 /// The first line that reads as a name, walking up from `at` (exclusive):
 /// c/o lines and OCR noise are skipped, a street line ends the search once a
 /// street was passed.
-fn name_above(lines: &[&str], at: usize, mut street_seen: bool) -> Option<String> {
+fn name_above(
+    lines: &[&str],
+    at: usize,
+    mut street_seen: bool,
+    our_street: Option<&str>,
+) -> Option<String> {
     for line in lines[..at].iter().rev().take(5) {
+        // Our street again, split from its house number by the OCR: never
+        // a name.
+        if our_street.is_some_and(|s| is_our_street(line, s)) {
+            street_seen = true;
+            continue;
+        }
         if STREET_LINE.is_match(line) {
             if street_seen {
                 return None;
@@ -276,7 +321,7 @@ pub fn recipient_name(text: &str, address: Address) -> Option<String> {
             .enumerate()
             .rev()
             .filter(|(_, l)| is_our_street(l, street))
-            .find_map(|(i, _)| name_above(&lines, i, true));
+            .find_map(|(i, _)| name_above(&lines, i, true, Some(street)));
         if found.is_some() {
             return found;
         }
@@ -299,7 +344,30 @@ pub fn recipient_name(text: &str, address: Address) -> Option<String> {
         })
         .or_else(|| blocks.last())
         .copied()?;
-    name_above(&lines, at, false)
+    name_above(&lines, at, false, address.street)
+}
+
+/// The name on a photo taken of the name itself (no address block needed):
+/// the address block's name if there is one, else the first line that reads
+/// as a name of two words or more, else the first of one word. Our street,
+/// street lines and c/o lines are never names.
+pub fn any_name(text: &str, address: Address) -> Option<String> {
+    if let Some(name) = recipient_name(text, address) {
+        return Some(name);
+    }
+    let candidates: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter(|l| !STREET_LINE.is_match(l) && !CARE_OF.is_match(l))
+        .filter(|l| !address.street.is_some_and(|s| is_our_street(l, s)))
+        .filter_map(clean_name)
+        .collect();
+    candidates
+        .iter()
+        .find(|n| n.split_whitespace().count() >= 2)
+        .or(candidates.first())
+        .cloned()
 }
 
 /// The known neighbour a name read off a label stands for: every word of the
@@ -439,6 +507,21 @@ mod tests {
         // Postcode line garbled, noise between name and street.
         let text = "DHL\nAylin Kaya\n~ |\nGoslarer Ufcr 5a\n1O58g Berl1n";
         assert_eq!(recipient_name(text, ours).as_deref(), Some("Aylin Kaya"));
+        // The street split from its number, and printed twice: never the name.
+        let text =
+            "DHL KLEINPAKET\nAnika Bergmann\nGoslarer Ufer\n3\n5a\nGoslarer Ufer\n10589 Berlin";
+        assert_eq!(
+            recipient_name(text, ours).as_deref(),
+            Some("Anika Bergmann")
+        );
+        let text = "DHL KLEINPAKET\n/\\H!\nGoslarer Ufer\n3\n5a\nGoslarer Ufer";
+        assert_eq!(recipient_name(text, ours), None);
+        // A Dialogpost letter: the flat number on its own line.
+        let text = "DV 08.26 0.36\nPhilipp Schmitt\n5a\nGoslarer Ufer 5 a\n10589 Berlin";
+        assert_eq!(
+            recipient_name(text, ours).as_deref(),
+            Some("Philipp Schmitt")
+        );
         // One digit of the postcode misread, no street setting.
         let text = "Jonas Wagner\nGoslarer Ufer 5a\n10539 Berlin";
         let pc = Address {
@@ -446,6 +529,23 @@ mod tests {
             street: None,
         };
         assert_eq!(recipient_name(text, pc).as_deref(), Some("Jonas Wagner"));
+    }
+
+    #[test]
+    fn reads_a_name_without_an_address() {
+        let ours = Address {
+            postcode: Some("10589"),
+            street: Some("Goslarer Ufer 5a"),
+        };
+        assert_eq!(
+            any_name("~ |\nAnika Bergmann\n", ours).as_deref(),
+            Some("Anika Bergmann")
+        );
+        assert_eq!(
+            any_name("Goslarer Ufer\nBergmann", ours).as_deref(),
+            Some("Bergmann")
+        );
+        assert_eq!(any_name("12345\n~~", ours), None);
     }
 
     #[test]

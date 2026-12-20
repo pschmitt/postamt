@@ -220,8 +220,16 @@ struct RecogniseResponse {
 }
 
 /// A photo of the label (JPEG or PNG): who is it for?
+#[derive(Deserialize, Default)]
+struct RecogniseQuery {
+    /// The photo shows the name itself, not necessarily the address block.
+    #[serde(default)]
+    name: bool,
+}
+
 async fn recognise(
     State(state): State<AppState>,
+    Query(query): Query<RecogniseQuery>,
     body: axum::body::Bytes,
 ) -> ApiResult<RecogniseResponse> {
     let ocr = &state.config.ocr;
@@ -251,7 +259,11 @@ async fn recognise(
         postcode: state.config.tracking.postcode.as_deref(),
         street: ocr.street.as_deref(),
     };
-    let read = crate::recognise::recipient_name(&text, address);
+    let read = if query.name {
+        crate::recognise::any_name(&text, address)
+    } else {
+        crate::recognise::recipient_name(&text, address)
+    };
     if ocr.keep_photos > 0 {
         let dir = state
             .config

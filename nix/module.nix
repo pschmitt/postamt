@@ -39,6 +39,41 @@ in
       '';
     };
 
+    ocr = {
+      engine = lib.mkOption {
+        type = lib.types.enum [
+          "tesseract"
+          "rapidocr"
+        ];
+        default = "tesseract";
+        description = ''
+          What reads the recipient off label photos. `rapidocr` (PaddleOCR
+          models on ONNX Runtime) reads photographed labels much better and
+          faster; it runs as its own service, `postamt-rapidocr`. Tesseract
+          stays the fallback when it does not answer.
+        '';
+      };
+
+      rapidocr = {
+        package = lib.mkOption {
+          type = lib.types.package;
+          default = self.packages.${pkgs.stdenv.hostPlatform.system}.postamt-rapidocr;
+          defaultText = lib.literalExpression "postamt.packages.\${system}.postamt-rapidocr";
+          description = "The RapidOCR service.";
+        };
+        listen = lib.mkOption {
+          type = lib.types.str;
+          default = "127.0.0.1:7791";
+          description = "Where the RapidOCR service listens (host:port).";
+        };
+        threads = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 4;
+          description = "ONNX Runtime threads. More than a few is slower, not faster.";
+        };
+      };
+    };
+
     nginx = {
       enable = lib.mkEnableOption "an nginx virtual host proxying to postamt";
       hostName = lib.mkOption {
@@ -58,20 +93,80 @@ in
       listen = lib.mkDefault "127.0.0.1:7790";
       database = lib.mkDefault "/var/lib/postamt/postamt.sqlite3";
       # Reads the recipient from a photo of the label: German and English.
-      ocr.command = lib.mkDefault (
-        lib.getExe' (pkgs.tesseract.override {
-          enableLanguages = [
-            "deu"
-            "eng"
-          ];
-        }) "tesseract"
-      );
+      ocr = {
+        inherit (cfg.ocr) engine;
+        rapidocr_url = lib.mkIf (cfg.ocr.engine == "rapidocr") "http://${cfg.ocr.rapidocr.listen}";
+        command = lib.mkDefault (
+          lib.getExe' (pkgs.tesseract.override {
+            enableLanguages = [
+              "deu"
+              "eng"
+            ];
+          }) "tesseract"
+        );
+      };
+    };
+
+    systemd.services.postamt-rapidocr = lib.mkIf (cfg.ocr.engine == "rapidocr") {
+      description = "postamt label reader (RapidOCR)";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs [
+          (lib.getExe cfg.ocr.rapidocr.package)
+          "--listen"
+          cfg.ocr.rapidocr.listen
+          "--threads"
+          (toString cfg.ocr.rapidocr.threads)
+        ];
+        DynamicUser = true;
+        CacheDirectory = "postamt-rapidocr";
+        Environment = [
+          "HOME=/var/cache/postamt-rapidocr"
+          "OMP_NUM_THREADS=${toString cfg.ocr.rapidocr.threads}"
+        ];
+        Restart = "on-failure";
+        RestartSec = 5;
+        # Hardening (no MemoryDenyWriteExecute: ONNX Runtime may need it).
+        CapabilityBoundingSet = "";
+        LockPersonality = true;
+        NoNewPrivileges = true;
+        PrivateDevices = true;
+        PrivateTmp = true;
+        ProtectClock = true;
+        ProtectControlGroups = true;
+        ProtectHome = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectProc = "invisible";
+        ProtectSystem = "strict";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        SystemCallArchitectures = "native";
+        SystemCallFilter = [
+          "@system-service"
+          "~@privileged"
+        ];
+        UMask = "0077";
+      };
     };
 
     systemd.services.postamt = {
       description = "postamt parcel counter";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" ];
+      after = [
+        "network.target"
+      ]
+      ++ lib.optional (cfg.ocr.engine == "rapidocr") "postamt-rapidocr.service";
+      wants = lib.optional (cfg.ocr.engine == "rapidocr") "postamt-rapidocr.service";
       restartTriggers = [ configFile ];
       environment = {
         POSTAMT_CONFIG = configFile;

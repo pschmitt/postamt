@@ -15,8 +15,9 @@ hand them out, and show what is waiting on an e-ink display at the door.</p>
   label and picks the tracking number. Recognises DHL, Hermes, DPD and
   Amazon, plus UPS, GLS and Deutsche Post letters (Dialogpost). See
   [Scanning](docs/scanning.md).
-- **Recipient from the label**: a photo taken with the scan is read with
-  Tesseract on the server, and the name from the address block fills the
+- **Recipient from the label**: a photo taken with the scan is read on the
+  server (Tesseract, or RapidOCR with PaddleOCR models), and the name from
+  the address block fills the
   recipient field. A name seen before is recognised again; a new one becomes
   a neighbour on its own. See [Scanning](docs/scanning.md).
 - **Stock and hand-out**: parcels grouped by neighbour, each with a receipt

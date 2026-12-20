@@ -1992,6 +1992,7 @@ dependencies = [
  "openidconnect",
  "png 0.18.1",
  "regex",
+ "reqwest",
  "resvg",
  "serde",
  "serde_json",

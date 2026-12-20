@@ -26,6 +26,14 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           postamt = pkgs.callPackage ./nix/package.nix { craneLib = crane.mkLib pkgs; };
+          # The optional label reader (ocr.engine = "rapidocr").
+          postamt-rapidocr = pkgs.writers.writePython3Bin "postamt-rapidocr" {
+            libraries = with pkgs.python3Packages; [
+              onnxruntime
+              rapidocr
+            ];
+            flakeIgnore = [ "E501" ];
+          } ./ocr/rapidocr-server.py;
 
           pre-commit-check = pre-commit-hooks.lib.${system}.run {
             src = ./.;
@@ -41,6 +49,7 @@
           packages = {
             default = postamt.package;
             postamt = postamt.package;
+            inherit postamt-rapidocr;
           };
 
           apps.default = {

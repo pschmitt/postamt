@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive", "env"] }
 jiff = { version = "1.0", features = ["tzdb-bundle-always"] }
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 png = "0.18"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 regex = "1"
 resvg = { version = "0.45", default-features = false, features = ["text"] }
 serde = { version = "1", features = ["derive"] }

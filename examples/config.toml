@@ -28,6 +28,11 @@ postcode = "12345"
 # are matched against the neighbours only; the photo is not stored.
 [ocr]
 enable = true
+# "tesseract", or "rapidocr": the RapidOCR service (ocr/rapidocr-server.py,
+# services.postamt.ocr.engine in NixOS) reads photographed labels much
+# better; Tesseract reads when it does not answer.
+engine = "tesseract"
+rapidocr_url = "http://127.0.0.1:7791"
 command = "tesseract"
 languages = "deu+eng"
 # The street all parcels go to: the recipient's name is printed above it.

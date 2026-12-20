@@ -18,6 +18,8 @@ with their defaults.
 | --- | --- | --- |
 | `tracking.postcode` | none | Postcode added to DHL tracking links; also finds the recipient's address block on a label. |
 | `ocr.enable` | `true` | Read the recipient from a photo of the label. |
+| `ocr.engine` | `tesseract` | `tesseract` or `rapidocr`: the RapidOCR service (PaddleOCR models) reads photographed labels better and faster. Tesseract reads when it does not answer. |
+| `ocr.rapidocr_url` | `http://127.0.0.1:7791` | The RapidOCR service (`postamt-rapidocr`). |
 | `ocr.command` | `tesseract` | The Tesseract binary (the NixOS module sets one with German and English). |
 | `ocr.languages` | `deu+eng` | Tesseract languages. |
 | `ocr.street` | none | The street all parcels go to; the name above it is the recipient. |

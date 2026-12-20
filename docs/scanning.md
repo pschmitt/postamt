@@ -32,8 +32,8 @@ scanning it again shows the parcel that is already there.
 
 When the codes are read, the app also takes a still photo at the camera's
 full resolution (the video frame where the browser cannot) and sends it to
-`POST /api/recognise`. The server reads its text with Tesseract (`[ocr]` in
-the configuration) and finds the address block. With `ocr.street` set, the
+`POST /api/recognise`. The server reads its text (`[ocr]` in the
+configuration) and finds the address block. With `ocr.street` set, the
 name is the line above that street. Otherwise, or if the street is not
 found, it is the line above the street above the postcode line; with
 `[tracking] postcode` set, the block with that postcode (one digit may be
@@ -54,6 +54,20 @@ neighbours are looked for anywhere on the label. The photo is not stored;
 the log records only the number of words read and whether a name was found.
 To see why labels are not read, set `ocr.keep_photos`: the newest photos and
 their text are then kept next to the database.
+
+### Engines
+
+`ocr.engine` picks what reads the text:
+
+- `tesseract` (the default) runs Tesseract for each photo. It needs a sharp,
+  straight photo and reads in about a second.
+- `rapidocr` sends the photo to `postamt-rapidocr`, a small service that
+  runs RapidOCR: PaddleOCR's text detector and recogniser on ONNX Runtime.
+  It finds text lines at an angle and in poor light and reads them in about
+  half a second. On 20 real label photos it read the address on 19, where
+  Tesseract managed 13. In NixOS, `services.postamt.ocr.engine = "rapidocr"`
+  starts the service; elsewhere run `ocr/rapidocr-server.py` (`rapidocr` and
+  `onnxruntime` from PyPI). When it does not answer, Tesseract reads.
 
 ## Letters
 

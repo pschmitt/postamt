@@ -12,11 +12,26 @@ use tokio::{io::AsyncWriteExt, process::Command, sync::Semaphore};
 
 use crate::store::Neighbour;
 
+/// What reads the text on a label photo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// Tesseract, run for each photo.
+    #[default]
+    Tesseract,
+    /// RapidOCR (PaddleOCR models) as a service (`ocr/rapidocr-server.py`):
+    /// much better on photographed labels. Tesseract reads when it fails.
+    Rapidocr,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct OcrConfig {
     /// Read the recipient from a photo of the label when a parcel is scanned.
     pub enable: bool,
+    pub engine: Engine,
+    /// The RapidOCR service, for `engine = "rapidocr"`.
+    pub rapidocr_url: String,
     /// The Tesseract binary.
     pub command: String,
     /// Tesseract languages, joined with "+".
@@ -33,6 +48,8 @@ impl Default for OcrConfig {
     fn default() -> Self {
         Self {
             enable: true,
+            engine: Engine::Tesseract,
+            rapidocr_url: "http://127.0.0.1:7791".into(),
             command: "tesseract".into(),
             languages: "deu+eng".into(),
             street: None,
@@ -44,8 +61,116 @@ impl Default for OcrConfig {
 /// One Tesseract at a time: it uses every core on its own.
 static RUNNING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(1));
 
-/// The text on an image (JPEG or PNG), read by Tesseract.
+/// The text on an image (JPEG or PNG), one line of the label per line.
 pub async fn read_text(config: &OcrConfig, image: &[u8]) -> anyhow::Result<String> {
+    if config.engine == Engine::Rapidocr {
+        match rapidocr(config, image).await {
+            Ok(text) => return Ok(text),
+            Err(err) => tracing::warn!(%err, "RapidOCR failed, reading with Tesseract"),
+        }
+    }
+    tesseract(config, image).await
+}
+
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .expect("HTTP client")
+});
+
+/// One text box RapidOCR found.
+#[derive(Debug, Clone, Deserialize)]
+struct TextBox {
+    text: String,
+    /// x0, y0, x1, y1.
+    #[serde(rename = "box")]
+    bounds: [f32; 4],
+}
+
+#[derive(Deserialize)]
+struct RapidReply {
+    lines: Vec<TextBox>,
+}
+
+async fn rapidocr(config: &OcrConfig, image: &[u8]) -> anyhow::Result<String> {
+    let url = format!("{}/read", config.rapidocr_url.trim_end_matches('/'));
+    let reply = HTTP
+        .post(url)
+        .header("content-type", "application/octet-stream")
+        .body(image.to_vec())
+        .send()
+        .await?
+        .error_for_status()?;
+    let reply: RapidReply = serde_json::from_slice(&reply.bytes().await?)?;
+    Ok(layout(reply.lines))
+}
+
+/// RapidOCR's text boxes as the label's lines. Boxes side by side on one
+/// line ("An:" and the name) are joined; boxes far apart on it start
+/// another column. Columns (lines whose extents overlap) are written one
+/// after the other, left first, each top to bottom, so the address block
+/// stays together whatever is printed beside it.
+fn layout(mut boxes: Vec<TextBox>) -> String {
+    let middle = |b: &TextBox| (b.bounds[1] + b.bounds[3]) / 2.0;
+    let height = |b: &TextBox| (b.bounds[3] - b.bounds[1]).max(1.0);
+    boxes.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
+    let mut rows: Vec<Vec<TextBox>> = Vec::new();
+    for b in boxes {
+        if let Some(row) = rows.last_mut()
+            && (middle(&b) - middle(&row[0])).abs() < 0.5 * height(&row[0]).min(height(&b))
+        {
+            row.push(b);
+        } else {
+            rows.push(vec![b]);
+        }
+    }
+    // Pieces of lines: (x0, x1, text), top to bottom.
+    let mut pieces: Vec<(f32, f32, String)> = Vec::new();
+    for mut row in rows {
+        row.sort_by(|a, b| a.bounds[0].total_cmp(&b.bounds[0]));
+        let mut piece: Option<(f32, f32, String)> = None;
+        for (i, b) in row.iter().enumerate() {
+            let far = i > 0 && {
+                let before = &row[i - 1];
+                b.bounds[0] - before.bounds[2] > 3.0 * height(before).max(height(b))
+            };
+            match piece.as_mut() {
+                Some((_, x1, text)) if !far => {
+                    text.push(' ');
+                    text.push_str(b.text.trim());
+                    *x1 = b.bounds[2];
+                }
+                _ => {
+                    pieces.extend(piece.take());
+                    piece = Some((b.bounds[0], b.bounds[2], b.text.trim().to_owned()));
+                }
+            }
+        }
+        pieces.extend(piece);
+    }
+    // Columns: (x0, x1, lines).
+    let mut columns: Vec<(f32, f32, Vec<String>)> = Vec::new();
+    for (x0, x1, text) in pieces {
+        match columns.iter_mut().find(|(c0, c1, _)| x0 < *c1 && *c0 < x1) {
+            Some((c0, c1, lines)) => {
+                *c0 = c0.min(x0);
+                *c1 = c1.max(x1);
+                lines.push(text);
+            }
+            None => columns.push((x0, x1, vec![text])),
+        }
+    }
+    columns.sort_by(|a, b| a.0.total_cmp(&b.0));
+    columns
+        .into_iter()
+        .flat_map(|(_, _, lines)| lines)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The text on an image, read by Tesseract.
+async fn tesseract(config: &OcrConfig, image: &[u8]) -> anyhow::Result<String> {
     let _permit = RUNNING.acquire().await?;
     let mut child = Command::new(&config.command)
         // Sparse text: a label is scattered blocks, not a page.
@@ -537,6 +662,35 @@ mod tests {
             street: None,
         };
         assert_eq!(recipient_name(text, pc).as_deref(), Some("Jonas Wagner"));
+    }
+
+    #[test]
+    fn lays_out_rapidocr_boxes() {
+        let b = |text: &str, bounds: [f32; 4]| TextBox {
+            text: text.into(),
+            bounds,
+        };
+        let text = layout(vec![
+            b("Goslarer Ufer 5a", [580.0, 255.0, 760.0, 280.0]),
+            b("Anika Bergmann", [579.0, 210.0, 740.0, 235.0]),
+            // Slightly lower, to the left: the same line.
+            b("An:", [509.0, 216.0, 545.0, 240.0]),
+            // Far to the right on the name's line: another column.
+            b("Paket Express", [1300.0, 212.0, 1500.0, 234.0]),
+            b("DHL KLEINPAKET", [680.0, 0.0, 900.0, 30.0]),
+        ]);
+        assert_eq!(
+            text,
+            "DHL KLEINPAKET\nAn: Anika Bergmann\nGoslarer Ufer 5a\nPaket Express"
+        );
+        let ours = Address {
+            postcode: Some("10589"),
+            street: Some("Goslarer Ufer 5a"),
+        };
+        assert_eq!(
+            recipient_name(&text, ours).as_deref(),
+            Some("Anika Bergmann")
+        );
     }
 
     #[test]

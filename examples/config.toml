@@ -1,0 +1,35 @@
+# postamt configuration. Every key is optional; these are the defaults
+# unless noted.
+
+listen = "127.0.0.1:7790"
+database = "/var/lib/postamt/postamt.sqlite3"
+timezone = "Europe/Berlin"
+
+[display]
+# Kindle Paperwhite 4, portrait. Rotate the content when the panel is
+# mounted the other way round.
+width = 1072
+height = 1448
+rotate = 0
+language = "de"
+title = "Postamt"
+# Not set by default.
+subtitle = "Paketannahme bei Schmitt, EG links"
+footer = "Bitte klingeln, wir geben Pakete gern heraus."
+# When set, /display, /display.png and /display.svg need ?token=...
+# token_file = "/run/secrets/postamt-display-token"
+
+# OpenID Connect sign-in (Kanidm and others). Without [auth] the app is open
+# to anyone who reaches it. The door display (/display*) is never behind it.
+[auth]
+issuer_url = "https://id.example.org/oauth2/openid/postamt"
+client_id = "postamt"
+# Public client (PKCE only); set for a confidential one.
+# client_secret_file = "/run/secrets/postamt-oidc-secret"
+allowed_groups = ["postamt-users"]
+# Kanidm: "groups" (SPNs) or "groups_name" (short names).
+groups_scope = "groups"
+allowed_hosts = ["postamt.example.org"]
+session_ttl_hours = 2160
+# Set by the reverse proxy for the home LAN: no sign-in there.
+trusted_anonymous_header = "X-Postamt-Anonymous"

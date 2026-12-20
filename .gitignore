@@ -1,0 +1,6 @@
+/target/
+/result*
+.direnv/
+.pre-commit-config.yaml
+*.sqlite3*
+/.concord/

@@ -1,0 +1,41 @@
+[package]
+name = "postamt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-only"
+description = "A small parcel counter for the neighbours: scan parcels, hand them out, show what is waiting on an e-ink display"
+repository = "https://github.com/pschmitt/postamt"
+publish = false
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+jiff = { version = "1.0", features = ["tzdb-bundle-always"] }
+openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
+png = "0.18"
+regex = "1"
+resvg = { version = "0.45", default-features = false, features = ["text"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time", "fs"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml = "1"
+tower-http = { version = "0.7", features = ["trace", "compression-gzip"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

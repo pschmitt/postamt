@@ -1,0 +1,323 @@
+//! postamt: a parcel counter for the neighbours.
+
+mod api;
+mod auth;
+mod carrier;
+mod config;
+mod display;
+mod state;
+mod store;
+mod web;
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+use axum::Router;
+use clap::{Parser, Subcommand};
+use tower_http::compression::CompressionLayer;
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
+
+use crate::config::Config;
+use crate::state::AppState;
+
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    /// Configuration file (TOML). Without one, the defaults apply.
+    #[arg(short, long, env = "POSTAMT_CONFIG", global = true)]
+    config: Option<PathBuf>,
+    /// Log as JSON lines.
+    #[arg(long, env = "POSTAMT_LOG_JSON", global = true)]
+    log_json: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the server (the default).
+    Serve,
+    /// Validate the configuration and exit.
+    CheckConfig,
+    /// Write the door display as PNG (or SVG with a .svg name) and exit.
+    RenderDisplay {
+        output: PathBuf,
+        /// Bits per pixel: 1, 4 or 8.
+        #[arg(long, default_value_t = 8)]
+        depth: u8,
+    },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("postamt=info,tower_http=info"));
+    if cli.log_json {
+        tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(filter)
+            .init();
+    } else {
+        tracing_subscriber::fmt().with_env_filter(filter).init();
+    }
+
+    let config = Config::load(cli.config.as_deref())?;
+    match cli.command.unwrap_or(Command::Serve) {
+        Command::CheckConfig => {
+            config.display_token()?;
+            println!("configuration ok");
+            Ok(())
+        }
+        Command::RenderDisplay { output, depth } => render(config, &output, depth).await,
+        Command::Serve => serve(config).await,
+    }
+}
+
+pub fn app(state: AppState, auth: Option<&std::sync::Arc<auth::Auth>>) -> Router {
+    let routes = Router::new()
+        .merge(api::router())
+        .merge(web::router())
+        .with_state(state);
+    let routes = match auth {
+        Some(auth) => auth.protect(routes),
+        None => routes,
+    };
+    routes
+        .layer(CompressionLayer::new())
+        .layer(TraceLayer::new_for_http())
+}
+
+async fn serve(config: Config) -> anyhow::Result<()> {
+    let pool = store::open(&config.database).await?;
+    let listen = config.listen.clone();
+    let auth = match config.auth.clone() {
+        Some(cfg) => Some(auth::Auth::new(cfg, &config.database)?),
+        None => {
+            tracing::warn!("no [auth] configured: the app is open to anyone who reaches it");
+            None
+        }
+    };
+    let state = AppState::new(pool, config)?;
+    let listener = tokio::net::TcpListener::bind(&listen)
+        .await
+        .with_context(|| format!("binding {listen}"))?;
+    tracing::info!(%listen, "postamt is open");
+    axum::serve(listener, app(state, auth.as_ref()))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+async fn render(config: Config, output: &std::path::Path, depth: u8) -> anyhow::Result<()> {
+    let pool = store::open(&config.database).await?;
+    let tz = jiff::tz::TimeZone::get(&config.timezone)?;
+    let groups = store::display_groups(&pool).await?;
+    let last_change = store::last_change(&pool).await?;
+    let svg = display::svg(&display::Page {
+        config: &config.display,
+        groups: &groups,
+        last_change,
+        tz: &tz,
+    });
+    let bytes = if output.extension().is_some_and(|e| e == "svg") {
+        svg.into_bytes()
+    } else {
+        let depth = display::Depth::parse(Some(depth)).context("depth must be 1, 4 or 8")?;
+        display::png(&svg, depth)?
+    };
+    std::fs::write(output, bytes).with_context(|| format!("writing {}", output.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn test_app(token: Option<&str>) -> (tempfile::TempDir, Router) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::load(None).unwrap();
+        config.database = dir.path().join("t.sqlite3");
+        if let Some(token) = token {
+            let path = dir.path().join("token");
+            std::fs::write(&path, token).unwrap();
+            config.display.token_file = Some(path);
+        }
+        let pool = store::open(&config.database).await.unwrap();
+        (dir, app(AppState::new(pool, config).unwrap(), None))
+    }
+
+    async fn call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: Option<serde_json::Value>,
+    ) -> (StatusCode, Vec<u8>) {
+        let mut req = Request::builder().method(method).uri(uri);
+        let body = match body {
+            Some(json) => {
+                req = req.header("content-type", "application/json");
+                Body::from(json.to_string())
+            }
+            None => Body::empty(),
+        };
+        let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+        let status = res.status();
+        (
+            status,
+            res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+        )
+    }
+
+    #[tokio::test]
+    async fn scan_receive_hand_out() {
+        let (_dir, app) = test_app(None).await;
+        let (s, body) = call(
+            &app,
+            "POST",
+            "/api/classify",
+            Some(serde_json::json!({ "codes": [{ "text": "%006315001234567890123101276", "count": 2 }, { "text": "x" }] })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["candidates"][0]["carrier"], "dpd");
+        assert_eq!(v["candidates"][0]["tracking"], "01234567890123");
+
+        let (s, body) = call(
+            &app,
+            "POST",
+            "/api/neighbours",
+            Some(serde_json::json!({ "name": "Müller" })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let n: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+        let parcel = serde_json::json!({ "tracking": "01234567890123", "carrier": "dpd", "neighbourId": n["id"] });
+        let (s, body) = call(&app, "POST", "/api/parcels", Some(parcel.clone())).await;
+        assert_eq!(s, StatusCode::CREATED);
+        let p: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(p["neighbourName"], "Müller");
+        let (s, _) = call(&app, "POST", "/api/parcels", Some(parcel)).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+
+        let (s, body) = call(&app, "GET", "/display.svg", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(String::from_utf8(body).unwrap().contains("Müller"));
+
+        let (s, _) = call(
+            &app,
+            "POST",
+            &format!("/api/parcels/{}/hand-out", p["id"]),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, body) = call(&app, "GET", "/api/overview", None).await;
+        let o: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(o["parcels"].as_array().unwrap().len(), 0);
+        let (_, body) = call(&app, "GET", "/api/ledger", None).await;
+        let l: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(l.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn display_token_is_enforced() {
+        let (_dir, app) = test_app(Some("s3cret")).await;
+        assert_eq!(
+            call(&app, "GET", "/display.png", None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let (s, body) = call(&app, "GET", "/display.png?token=s3cret&depth=1", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(&body[1..4], b"PNG");
+        assert_eq!(
+            call(&app, "GET", "/display.json?token=s3cret", None)
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_in_gates_the_app_but_not_the_display() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::load(Some(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/config.toml"
+        ))))
+        .unwrap();
+        config.database = dir.path().join("t.sqlite3");
+        let auth = auth::Auth::new(config.auth.clone().unwrap(), &config.database).unwrap();
+        let pool = store::open(&config.database).await.unwrap();
+        let app = app(AppState::new(pool, config).unwrap(), Some(&auth));
+
+        let res = app
+            .clone()
+            .oneshot(Request::get("/api/overview").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.headers()["x-postamt-auth"], "login");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/")
+                    .header("accept", "text/html")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert!(
+            res.headers()["location"]
+                .to_str()
+                .unwrap()
+                .starts_with("/auth/oidc/login")
+        );
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/overview")
+                    .header("x-postamt-anonymous", "1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        assert_eq!(
+            call(&app, "GET", "/display.svg", None).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(&app, "GET", "/manifest.webmanifest", None).await.0,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn serves_the_app() {
+        let (_dir, app) = test_app(None).await;
+        let (s, body) = call(&app, "GET", "/", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!String::from_utf8(body).unwrap().contains("__VERSION__"));
+        assert_eq!(
+            call(&app, "GET", "/nope", None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

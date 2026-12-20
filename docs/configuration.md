@@ -1,0 +1,63 @@
+# Configuration
+
+postamt reads one TOML file, given with `-c` or `POSTAMT_CONFIG`. Every key
+is optional. [`examples/config.toml`](../examples/config.toml) lists them all
+with their defaults.
+
+## Server
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | `127.0.0.1:7790` | Address and port. |
+| `database` | `postamt.sqlite3` | SQLite file; created with its directory. |
+| `timezone` | `Europe/Berlin` | Time zone of the dates on the door display. |
+
+## Door display
+
+See [Door display](display.md) for `[display]`.
+
+## Sign-in
+
+Without `[auth]`, everyone who reaches the app can use it. With it, the app
+signs people in with OpenID Connect (authorization code flow with PKCE) and
+keeps them signed in with a signed cookie.
+
+| Key | Meaning |
+| --- | --- |
+| `issuer_url` | The provider's issuer; discovery is read from it. |
+| `client_id` | The client's id at the provider. |
+| `client_secret_file` | File with the client secret; leave it out for a public client. |
+| `allowed_groups` | Groups of which the user needs one; empty lets everyone in. |
+| `groups_scope` | Scope that adds the `groups` claim (default `groups`). |
+| `allowed_hosts` | Host names the app is served on; the redirect URI is only built for these. |
+| `session_key_file` | Signing key for sessions, created if missing (default: next to the database). |
+| `session_ttl_hours` | Session lifetime (default 2160, 90 days). |
+| `trusted_anonymous_header` | Header that lets a request in without signing in when its value is `1`. |
+
+The redirect URI is `https://<host>/auth/oidc/callback`. `/auth/oidc/logout`
+signs out, `/auth/me` says who is signed in.
+
+`trusted_anonymous_header` is for a reverse proxy that sets the header for
+some networks, the home LAN for example, and overwrites it for everyone else.
+Use it only when postamt listens on loopback behind that proxy:
+
+```nginx
+geo $postamt_anonymous {
+  default "";
+  192.168.1.0/24 1;
+}
+location / {
+  proxy_pass http://127.0.0.1:7790;
+  proxy_set_header X-Postamt-Anonymous $postamt_anonymous;
+  proxy_buffering off;  # live updates
+}
+```
+
+Not signed in, pages redirect to the sign-in and the API answers 401 with
+`x-postamt-auth: login`. The door display endpoints and the files a browser
+needs to install the app stay open.
+
+## NixOS
+
+`services.postamt.settings` takes the same keys as the TOML file.
+`services.postamt.nginx.enable` adds a virtual host.

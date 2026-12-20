@@ -1,0 +1,273 @@
+//! JSON API for the web app (camelCase).
+
+use std::convert::Infallible;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+use crate::carrier::{self, Carrier, Classification};
+use crate::state::AppState;
+use crate::store::{self, Neighbour, NeighbourInput, Parcel, ParcelInput, StoreError};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/overview", get(overview))
+        .route("/api/ledger", get(ledger))
+        .route("/api/classify", post(classify))
+        .route("/api/parcels", post(receive))
+        .route(
+            "/api/parcels/{id}",
+            put(update_parcel).delete(delete_parcel),
+        )
+        .route("/api/parcels/{id}/hand-out", post(hand_out))
+        .route("/api/parcels/{id}/take-back", post(take_back))
+        .route("/api/neighbours", get(neighbours).post(create_neighbour))
+        .route(
+            "/api/neighbours/{id}",
+            put(update_neighbour).delete(archive_neighbour),
+        )
+        .route("/api/events", get(events))
+}
+
+pub struct ApiError(StatusCode, serde_json::Value);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(self.1)).into_response()
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(err: StoreError) -> Self {
+        match err {
+            StoreError::Invalid(msg) => Self(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+            StoreError::NotFound => Self(StatusCode::NOT_FOUND, json!({ "error": "not found" })),
+            StoreError::Duplicate(parcel) => Self(
+                StatusCode::CONFLICT,
+                json!({ "error": "duplicate", "parcel": parcel }),
+            ),
+            StoreError::Conflict(msg) => Self(StatusCode::CONFLICT, json!({ "error": msg })),
+            StoreError::Db(err) => {
+                tracing::error!(%err, "database error");
+                Self(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "error": "database error" }),
+                )
+            }
+        }
+    }
+}
+
+type ApiResult<T> = Result<Json<T>, ApiError>;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Overview {
+    revision: u64,
+    neighbours: Vec<Neighbour>,
+    parcels: Vec<Parcel>,
+    carriers: Vec<CarrierInfo>,
+    display: DisplayInfo,
+}
+
+#[derive(Serialize)]
+struct CarrierInfo {
+    id: &'static str,
+    name: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DisplayInfo {
+    width: u32,
+    height: u32,
+    protected: bool,
+}
+
+async fn overview(State(state): State<AppState>) -> ApiResult<Overview> {
+    let revision = state.revision();
+    Ok(Json(Overview {
+        revision,
+        neighbours: store::neighbours(&state.pool).await?,
+        parcels: store::in_stock(&state.pool).await?,
+        carriers: Carrier::ALL
+            .into_iter()
+            .map(|c| CarrierInfo {
+                id: c.as_str(),
+                name: c.name(),
+            })
+            .collect(),
+        display: DisplayInfo {
+            width: state.config.display.width,
+            height: state.config.display.height,
+            protected: state.display_token.is_some(),
+        },
+    }))
+}
+
+#[derive(Deserialize)]
+struct LedgerQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+}
+
+async fn ledger(
+    State(state): State<AppState>,
+    Query(query): Query<LedgerQuery>,
+) -> ApiResult<Vec<Parcel>> {
+    let q = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    let limit = query.limit.unwrap_or(200).clamp(1, 1000);
+    Ok(Json(store::ledger(&state.pool, q, limit).await?))
+}
+
+#[derive(Deserialize)]
+struct ClassifyRequest {
+    codes: Vec<SeenCode>,
+}
+
+#[derive(Deserialize)]
+struct SeenCode {
+    text: String,
+    #[serde(default = "one")]
+    count: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClassifyResponse {
+    candidates: Vec<Classification>,
+    /// The best candidate is already in stock.
+    existing: Option<Parcel>,
+}
+
+async fn classify(
+    State(state): State<AppState>,
+    Json(request): Json<ClassifyRequest>,
+) -> ApiResult<ClassifyResponse> {
+    let mut candidates = carrier::best(
+        request
+            .codes
+            .iter()
+            .take(32)
+            .map(|c| (c.text.as_str(), c.count)),
+    );
+    candidates.truncate(5);
+    let existing = match candidates.first() {
+        Some(best) => store::in_stock_by_tracking(&state.pool, &best.tracking).await?,
+        None => None,
+    };
+    Ok(Json(ClassifyResponse {
+        candidates,
+        existing,
+    }))
+}
+
+async fn receive(
+    State(state): State<AppState>,
+    Json(input): Json<ParcelInput>,
+) -> Result<(StatusCode, Json<Parcel>), ApiError> {
+    let parcel = store::receive(&state.pool, input).await?;
+    tracing::info!(id = parcel.id, carrier = %parcel.carrier, "parcel received");
+    state.changed().await;
+    Ok((StatusCode::CREATED, Json(parcel)))
+}
+
+async fn update_parcel(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<ParcelInput>,
+) -> ApiResult<Parcel> {
+    let parcel = store::update_parcel(&state.pool, id, input).await?;
+    state.changed().await;
+    Ok(Json(parcel))
+}
+
+async fn delete_parcel(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    store::delete_parcel(&state.pool, id).await?;
+    state.changed().await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, Default)]
+struct HandOutRequest {
+    to: Option<String>,
+}
+
+async fn hand_out(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: Option<Json<HandOutRequest>>,
+) -> ApiResult<Parcel> {
+    let to = body.and_then(|Json(b)| b.to);
+    let parcel = store::hand_out(&state.pool, id, to).await?;
+    tracing::info!(id, "parcel handed out");
+    state.changed().await;
+    Ok(Json(parcel))
+}
+
+async fn take_back(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Parcel> {
+    let parcel = store::take_back(&state.pool, id).await?;
+    state.changed().await;
+    Ok(Json(parcel))
+}
+
+async fn neighbours(State(state): State<AppState>) -> ApiResult<Vec<Neighbour>> {
+    Ok(Json(store::neighbours(&state.pool).await?))
+}
+
+async fn create_neighbour(
+    State(state): State<AppState>,
+    Json(input): Json<NeighbourInput>,
+) -> Result<(StatusCode, Json<Neighbour>), ApiError> {
+    let neighbour = store::create_neighbour(&state.pool, input).await?;
+    state.changed().await;
+    Ok((StatusCode::CREATED, Json(neighbour)))
+}
+
+async fn update_neighbour(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(input): Json<NeighbourInput>,
+) -> ApiResult<Neighbour> {
+    let neighbour = store::update_neighbour(&state.pool, id, input).await?;
+    state.changed().await;
+    Ok(Json(neighbour))
+}
+
+async fn archive_neighbour(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    store::archive_neighbour(&state.pool, id).await?;
+    state.changed().await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Server-sent events: `revision` whenever the stock changes.
+async fn events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let event = |revision: u64| {
+        Ok(Event::default()
+            .event("revision")
+            .data(revision.to_string()))
+    };
+    let initial = tokio_stream::once(event(state.revision()));
+    let updates = BroadcastStream::new(state.subscribe()).filter_map(move |r| r.ok().map(event));
+    Sse::new(initial.chain(updates)).keep_alive(KeepAlive::default())
+}

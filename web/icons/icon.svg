@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#2347b5"/>
+  <g transform="translate(256 256) scale(1.0) translate(-256 -256)">
+    <g transform="rotate(-6 256 256)" fill="none" stroke="#eef1ec" stroke-linecap="round">
+      <circle cx="196" cy="256" r="132" stroke-width="16"/>
+      <circle cx="196" cy="256" r="110" stroke-width="7"/>
+      <path d="M90 222h212M90 290h212" stroke-width="7"/>
+      <path d="M138 256h116" stroke-width="20"/>
+      <path d="M150 180h92M162 336h68" stroke-width="12"/>
+      <g stroke-width="11" transform="translate(48 0)"><path d="M300 212 Q311 203 322 212 Q333 221 344 212 Q355 203 366 212 Q377 221 388 212 Q399 203 410 212 Q421 221 432 212 Q443 203 454 212"/><path d="M300 242 Q311 233 322 242 Q333 251 344 242 Q355 233 366 242 Q377 251 388 242 Q399 233 410 242 Q421 251 432 242 Q443 233 454 242"/><path d="M300 272 Q311 263 322 272 Q333 281 344 272 Q355 263 366 272 Q377 281 388 272 Q399 263 410 272 Q421 281 432 272 Q443 263 454 272"/><path d="M300 302 Q311 293 322 302 Q333 311 344 302 Q355 293 366 302 Q377 311 388 302 Q399 293 410 302 Q421 311 432 302 Q443 293 454 302"/></g>
+    </g>
+  </g>
+</svg>

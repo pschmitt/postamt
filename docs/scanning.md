@@ -1,0 +1,28 @@
+# Scanning
+
+The scanner uses the browser's `BarcodeDetector` where it reads Code 128
+(Chrome on Android) and the bundled ZXing WebAssembly reader elsewhere
+(Firefox, Safari). Camera access needs HTTPS or localhost.
+
+A shipping label carries several codes: routing codes, the tracking number,
+2D codes. For a moment after the first read, the scanner collects every code
+it sees and sends them all to `POST /api/classify`. The server scores each one
+and suggests the best; the others show up as alternatives on the scan sheet.
+
+## Recognised formats
+
+| Carrier | Format | Certainty |
+| --- | --- | --- |
+| DPD | Label barcode `%` + postcode (7) + parcel number (14) + service + country | sure |
+| Amazon | `TBA` + 12 digits | sure |
+| UPS | `1Z` + 16 letters and digits | sure |
+| DHL | `JJD…`, `JVGL…`, SSCC `00340434…` | sure |
+| Hermes | `H` + 19 or 20 digits | sure |
+| Deutsche Post | UPU S10, `AB123456789DE` | likely |
+| DHL | 12 digits (Identcode), 20 digits | likely |
+| Hermes, DPD, GLS | 14 digits | a guess |
+| GLS | 11 digits | a guess |
+
+A guess preselects a carrier; change it on the scan sheet. Numbers keep only
+letters and digits, upper-cased. A tracking number can be in stock only once;
+scanning it again shows the parcel that is already there.

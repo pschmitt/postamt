@@ -57,6 +57,15 @@ in
     services.postamt.settings = {
       listen = lib.mkDefault "127.0.0.1:7790";
       database = lib.mkDefault "/var/lib/postamt/postamt.sqlite3";
+      # Reads the recipient from a photo of the label: German and English.
+      ocr.command = lib.mkDefault (
+        lib.getExe' (pkgs.tesseract.override {
+          enableLanguages = [
+            "deu"
+            "eng"
+          ];
+        }) "tesseract"
+      );
     };
 
     systemd.services.postamt = {

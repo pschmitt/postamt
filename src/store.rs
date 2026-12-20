@@ -106,8 +106,7 @@ pub struct Parcel {
 
 impl Parcel {
     fn with_url(mut self) -> Self {
-        self.tracking_url =
-            Carrier::parse(&self.carrier).and_then(|c| c.tracking_url(&self.tracking));
+        self.tracking_url = crate::carrier::tracking_link(&self.carrier, &self.tracking);
         self
     }
 }

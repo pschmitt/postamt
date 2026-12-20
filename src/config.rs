@@ -17,6 +17,11 @@ pub struct Config {
     pub timezone: String,
     #[serde(default)]
     pub display: DisplayConfig,
+    #[serde(default)]
+    pub tracking: TrackingConfig,
+    /// Reading the recipient from a photo of the label.
+    #[serde(default)]
+    pub ocr: crate::recognise::OcrConfig,
     /// OpenID Connect sign-in. Without it, the app is open to anyone who
     /// reaches it.
     pub auth: Option<crate::auth::AuthConfig>,
@@ -39,6 +44,14 @@ pub struct DisplayConfig {
     pub footer: Option<String>,
     /// File holding a token that `/display*` requests must pass as `?token=`.
     pub token_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TrackingConfig {
+    /// The recipients' postcode, passed to carriers whose tracking page
+    /// shows more with it (DHL).
+    pub postcode: Option<String>,
 }
 
 impl Default for DisplayConfig {
@@ -93,6 +106,13 @@ impl Config {
         }
         if !matches!(d.language.as_str(), "de" | "en") {
             bail!("display.language must be \"de\" or \"en\"");
+        }
+        if let Some(postcode) = &self.tracking.postcode
+            && (postcode.is_empty()
+                || postcode.len() > 10
+                || !postcode.chars().all(|c| c.is_ascii_alphanumeric()))
+        {
+            bail!("tracking.postcode must be up to 10 letters or digits");
         }
         if let Some(auth) = &self.auth {
             auth.validate()?;

@@ -19,6 +19,18 @@ footer = "Bitte klingeln, wir geben Pakete gern heraus."
 # When set, /display, /display.png and /display.svg need ?token=...
 # token_file = "/run/secrets/postamt-display-token"
 
+[tracking]
+# The recipients' postcode: DHL's tracking page shows the full status with
+# it. Not set by default.
+postcode = "12345"
+
+# Reading the recipient from a photo of the label, with Tesseract. The words
+# are matched against the neighbours only; the photo is not stored.
+[ocr]
+enable = true
+command = "tesseract"
+languages = "deu+eng"
+
 # OpenID Connect sign-in (Kanidm and others). Without [auth] the app is open
 # to anyone who reaches it. The door display (/display*) is never behind it.
 [auth]

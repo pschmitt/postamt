@@ -26,3 +26,19 @@ and suggests the best; the others show up as alternatives on the scan sheet.
 A guess preselects a carrier; change it on the scan sheet. Numbers keep only
 letters and digits, upper-cased. A tracking number can be in stock only once;
 scanning it again shows the parcel that is already there.
+
+## Recipient from the label
+
+When the codes are read, the app also takes one frame from the camera and
+sends it to `POST /api/recognise`. The server reads its text with Tesseract
+(`[ocr]` in the configuration) and looks for the neighbours' names and door
+labels in it, folding umlauts and accepting small reading errors. A neighbour
+is preselected only when one stands out; picking one by hand always wins.
+The photo is not stored; the log records only the number of words read and
+the match.
+
+## Tracking links
+
+Every parcel with a known carrier links to the carrier's tracking page. With
+`tracking.postcode` set, the DHL link carries the recipients' postcode, and
+DHL's page shows the full status.

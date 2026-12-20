@@ -14,8 +14,12 @@ hand them out, and show what is waiting on an e-ink display at the door.</p>
 - **Barcode scanning** in the browser: the camera reads every code on the
   label and picks the tracking number. Recognises DHL, Hermes, DPD and
   Amazon, plus UPS, GLS and Deutsche Post. See [Scanning](docs/scanning.md).
+- **Recipient from the label**: a photo taken with the scan is read with
+  Tesseract on the server and matched against the neighbours; the match is
+  preselected. See [Scanning](docs/scanning.md).
 - **Stock and hand-out**: parcels grouped by neighbour, each with a receipt
-  number to write on the box, handed out with one tap and undo.
+  number to write on the box, handed out with one tap and undo, and a link
+  to the carrier's tracking page.
 - **Ledger** of every parcel handed out, searchable by number, name or note.
 - **Door display**: a greyscale PNG (8, 4 or 1 bit) at the panel's size and
   rotation, for a Kindle or an OpenDisplay e-paper panel. See

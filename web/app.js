@@ -251,6 +251,15 @@ function groupsOfStock() {
   );
 }
 
+const trackIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7M7 19.5a1.5 1.5 0 1 0 0-.01M17 19.5a1.5 1.5 0 1 0 0-.01"/></svg>`;
+
+function trackButton(p, { compact = false } = {}) {
+  if (!p.trackingUrl) return "";
+  return compact
+    ? `<a class="icon-btn icon-btn-track" href="${esc(p.trackingUrl)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(t("track"))}" title="${esc(t("track"))}">${trackIcon}</a>`
+    : `<a class="btn btn-quiet" href="${esc(p.trackingUrl)}" target="_blank" rel="noopener noreferrer">${trackIcon}${esc(t("track"))}</a>`;
+}
+
 function parcelRow(p) {
   return `<li class="parcel" data-id="${p.id}">
     <button class="parcel-open" data-action="open-parcel" data-id="${p.id}">
@@ -259,7 +268,10 @@ function parcelRow(p) {
       <span class="parcel-when">${esc(t("received"))} ${esc(when(p.receivedAt))} <span class="muted">(${esc(ago(p.receivedAt))})</span></span>
       ${p.note ? `<span class="parcel-note">${esc(p.note)}</span>` : ""}
     </button>
-    <button class="btn btn-quiet" data-action="hand-out" data-id="${p.id}">${esc(t("handOut"))}</button>
+    <span class="parcel-actions">
+      ${trackButton(p, { compact: true })}
+      <button class="btn btn-quiet" data-action="hand-out" data-id="${p.id}">${esc(t("handOut"))}</button>
+    </span>
   </li>`;
 }
 
@@ -349,7 +361,10 @@ function viewScan(view) {
   </section>`;
   if (!cameraSupported()) return;
   const video = $(".scanner-video", view);
-  scanner = new Scanner(video, onCodes);
+  const readerFailed = () => {
+    if (scanner === mine) $("#scan-hint").textContent = t("scanReaderFailed");
+  };
+  scanner = new Scanner(video, onCodes, { onReaderError: readerFailed });
   const mine = scanner;
   mine
     .start()
@@ -358,21 +373,68 @@ function viewScan(view) {
       $("#scan-hint").textContent = t("scanHint");
       if (mine.torchAvailable) $("[data-action=torch]", view).hidden = false;
     })
-    .catch(() => {
-      if (scanner === mine) $("#scan-hint").textContent = t("scanNoCamera");
+    .catch((err) => {
+      if (scanner !== mine) return;
+      if (err?.name === "NotAllowedError" || err?.name === "NotFoundError" || err?.name === "NotReadableError") {
+        $("#scan-hint").textContent = t("scanNoCamera");
+      } else {
+        readerFailed();
+      }
     });
 }
 
 async function onCodes(codes) {
   beep();
   vibrate(40);
+  // The label is still in front of the camera: keep a frame for its text.
+  const photo = state.neighbours.length ? scanner?.snapshot().catch(() => null) : null;
   try {
     const res = await api("/api/classify", { method: "POST", body: { codes } });
     if (!res.candidates.length) return scanner?.resume();
     openReceive(res);
+    if (!res.existing && photo) recogniseRecipient(photo);
   } catch {
     toast(t("errorGeneric"));
     scanner?.resume();
+  }
+}
+
+// Read the recipient from the label's photo on the server and preselect
+// them, unless someone already picked one.
+async function recogniseRecipient(photoPromise) {
+  const form = $("#receive-form");
+  const hint = form && $(".recipient-hint", form);
+  if (!hint) return;
+  let picked = false;
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "neighbour") picked = true;
+  });
+  hint.hidden = false;
+  hint.textContent = t("readingLabel");
+  try {
+    const photo = await photoPromise;
+    if (!photo) throw new Error("no photo");
+    const res = await fetch("/api/recognise", {
+      method: "POST",
+      headers: { "content-type": photo.type || "image/jpeg" },
+      body: photo,
+      credentials: "same-origin",
+    });
+    const data = res.ok ? await res.json() : null;
+    if (!form.isConnected) return;
+    const neighbour = state.neighbours.find((n) => n.id === data?.neighbourId);
+    if (!neighbour) {
+      hint.hidden = true;
+      return;
+    }
+    hint.textContent = t("fromLabel", { name: neighbour.name });
+    hint.classList.add("found");
+    if (!picked) {
+      const radio = form.querySelector(`input[name=neighbour][value="${neighbour.id}"]`);
+      if (radio) radio.checked = true;
+    }
+  } catch {
+    if (form.isConnected) hint.hidden = true;
   }
 }
 
@@ -433,6 +495,7 @@ function openReceive(result) {
       </fieldset>
       <fieldset class="field">
         <legend class="field-label">${esc(t("recipient"))}</legend>
+        <p class="recipient-hint" role="status" hidden></p>
         <div class="chips">${neighbourChoices(existing?.neighbourId ?? undefined)}</div>
         <input class="input" name="newName" placeholder="${esc(t("newNeighbourName"))}" hidden autocomplete="off">
       </fieldset>
@@ -542,7 +605,7 @@ function openParcel(id, from = state.parcels) {
       <span class="field-label">${esc(t("trackingNumber"))}</span>
       <input class="input input-tracking" name="tracking" value="${esc(p.tracking)}" autocomplete="off" spellcheck="false" required>
     </label>
-    ${p.trackingUrl ? `<p><a class="link" href="${esc(p.trackingUrl)}" target="_blank" rel="noopener noreferrer">${esc(t("track"))}</a></p>` : ""}
+    ${p.trackingUrl ? `<p class="track-line">${trackButton(p)}</p>` : ""}
     <fieldset class="field">
       <legend class="field-label">${esc(t("carrier"))}</legend>
       <div class="chips">${carrierChoices(p.carrier)}</div>

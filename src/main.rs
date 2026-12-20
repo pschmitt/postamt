@@ -5,6 +5,7 @@ mod auth;
 mod carrier;
 mod config;
 mod display;
+mod recognise;
 mod state;
 mod store;
 mod web;
@@ -99,6 +100,9 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             None
         }
     };
+    if let Some(postcode) = &config.tracking.postcode {
+        carrier::set_postcode(postcode);
+    }
     let state = AppState::new(pool, config)?;
     let listener = tokio::net::TcpListener::bind(&listen)
         .await

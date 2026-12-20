@@ -351,6 +351,45 @@ main {
   stroke-linejoin: round;
 }
 
+.btn svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.parcel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.icon-btn-track {
+  color: var(--stamp);
+}
+
+.icon-btn-track:hover {
+  background: var(--field);
+}
+
+.track-line {
+  margin: -0.25rem 0 1rem;
+}
+
+.recipient-hint {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+
+.recipient-hint.found {
+  color: var(--stamp);
+  font-weight: 600;
+}
+
 .link {
   color: var(--stamp);
   font-weight: 600;

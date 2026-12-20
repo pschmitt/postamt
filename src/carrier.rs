@@ -67,12 +67,15 @@ impl Carrier {
     }
 
     /// The carrier's public tracking page for a tracking number.
-    pub fn tracking_url(self, tracking: &str) -> Option<String> {
+    /// The carrier's tracking page. With the recipients' postcode, DHL's
+    /// shows the full status.
+    pub fn tracking_url(self, tracking: &str, postcode: Option<&str>) -> Option<String> {
         let t = tracking;
         Some(match self {
             Self::Dhl | Self::Post => {
+                let zip = postcode.map(|z| format!("&zip={z}")).unwrap_or_default();
                 format!(
-                    "https://www.dhl.de/de/privatkunden/pakete-empfangen/verfolgen.html?piececode={t}"
+                    "https://www.dhl.de/de/privatkunden/pakete-empfangen/verfolgen.html?piececode={t}{zip}"
                 )
             }
             Self::Dpd => format!("https://tracking.dpd.de/status/de_DE/parcel/{t}"),
@@ -104,6 +107,18 @@ pub struct Classification {
 }
 
 /// Upper-case, drop whitespace, separators and GS1 control characters.
+/// The recipients' postcode for tracking links, set once at start.
+static POSTCODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn set_postcode(postcode: &str) {
+    let _ = POSTCODE.set(postcode.to_owned());
+}
+
+/// The tracking page for a stored parcel, with the configured postcode.
+pub fn tracking_link(carrier: &str, tracking: &str) -> Option<String> {
+    Carrier::parse(carrier)?.tracking_url(tracking, POSTCODE.get().map(String::as_str))
+}
+
 pub fn normalize(raw: &str) -> String {
     // Scanners may prefix the AIM symbology identifier: "]" plus a code
     // letter and a modifier, such as "]C1" for GS1-128 or "]d2" for GS1

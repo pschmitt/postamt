@@ -25,6 +25,7 @@ const de = {
   receiptNo: (nr) => `Nr. ${nr}`,
 
   scanHint: "Halte den Strichcode des Etiketts in den Rahmen.",
+  scanReaderFailed: "Der Strichcode-Leser ließ sich nicht laden. Prüfe die Verbindung und öffne den Scanner neu.",
   scanStarting: "Kamera wird gestartet …",
   scanNoCamera: "Ohne Kamerazugriff kann nicht gescannt werden. Erlaube die Kamera in den Browser-Einstellungen oder tippe die Nummer ein.",
   scanUnsupported: "Dieser Browser kann nicht auf die Kamera zugreifen. Tippe die Sendungsnummer ein.",
@@ -54,6 +55,8 @@ const de = {
 
   parcelTitle: (nr) => `Paket Nr. ${nr}`,
   track: "Sendung verfolgen",
+  readingLabel: "Lese das Etikett …",
+  fromLabel: ({ name }) => `Laut Etikett für ${name}`,
   save: "Speichern",
   saved: "Gespeichert",
   deleteParcel: "Paket löschen",
@@ -132,6 +135,7 @@ const en = {
   receiptNo: (nr) => `No. ${nr}`,
 
   scanHint: "Hold the label's barcode inside the frame.",
+  scanReaderFailed: "The barcode reader did not load. Check the connection and open the scanner again.",
   scanStarting: "Starting the camera …",
   scanNoCamera: "Scanning needs the camera. Allow it in the browser settings, or type the number.",
   scanUnsupported: "This browser cannot use the camera. Type the tracking number.",
@@ -161,6 +165,8 @@ const en = {
 
   parcelTitle: (nr) => `Parcel no. ${nr}`,
   track: "Track shipment",
+  readingLabel: "Reading the label …",
+  fromLabel: ({ name }) => `The label says ${name}`,
   save: "Save",
   saved: "Saved",
   deleteParcel: "Delete parcel",

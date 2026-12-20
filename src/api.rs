@@ -22,6 +22,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/overview", get(overview))
         .route("/api/ledger", get(ledger))
         .route("/api/classify", post(classify))
+        .route(
+            "/api/recognise",
+            post(recognise).layer(axum::extract::DefaultBodyLimit::max(8 << 20)),
+        )
         .route("/api/parcels", post(receive))
         .route(
             "/api/parcels/{id}",
@@ -164,6 +168,17 @@ async fn classify(
             .map(|c| (c.text.as_str(), c.count)),
     );
     candidates.truncate(5);
+    for code in request.codes.iter().take(32) {
+        tracing::info!(raw = %code.text.escape_debug(), count = code.count, "code seen");
+    }
+    if let Some(best) = candidates.first() {
+        tracing::info!(
+            tracking = %best.tracking,
+            carrier = best.carrier.as_str(),
+            score = best.score,
+            "classified"
+        );
+    }
     let existing = match candidates.first() {
         Some(best) => store::in_stock_by_tracking(&state.pool, &best.tracking).await?,
         None => None,
@@ -171,6 +186,53 @@ async fn classify(
     Ok(Json(ClassifyResponse {
         candidates,
         existing,
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecogniseResponse {
+    /// The neighbour the label names, if one stands out.
+    neighbour_id: Option<i64>,
+}
+
+/// A photo of the label (JPEG or PNG): who is it for?
+async fn recognise(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> ApiResult<RecogniseResponse> {
+    let ocr = &state.config.ocr;
+    if !ocr.enable {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "label reading is off" }),
+        ));
+    }
+    if body.is_empty() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "no image" }),
+        ));
+    }
+    let text = crate::recognise::read_text(ocr, &body)
+        .await
+        .map_err(|err| {
+            tracing::warn!(%err, "reading the label failed");
+            ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "label reading failed" }),
+            )
+        })?;
+    let neighbours = store::neighbours(&state.pool).await?;
+    let found = crate::recognise::best_match(&text, &neighbours);
+    tracing::info!(
+        words = text.split_whitespace().count(),
+        neighbour = ?found.as_ref().map(|m| m.neighbour_id),
+        score = ?found.as_ref().map(|m| m.score),
+        "label read"
+    );
+    Ok(Json(RecogniseResponse {
+        neighbour_id: found.map(|m| m.neighbour_id),
     }))
 }
 

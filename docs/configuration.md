@@ -12,6 +12,17 @@ with their defaults.
 | `database` | `postamt.sqlite3` | SQLite file; created with its directory. |
 | `timezone` | `Europe/Berlin` | Time zone of the dates on the door display. |
 
+## Tracking and label reading
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `tracking.postcode` | none | Postcode added to DHL tracking links. |
+| `ocr.enable` | `true` | Read the recipient from a photo of the label. |
+| `ocr.command` | `tesseract` | The Tesseract binary (the NixOS module sets one with German and English). |
+| `ocr.languages` | `deu+eng` | Tesseract languages. |
+
+See [Scanning](scanning.md).
+
 ## Door display
 
 See [Door display](display.md) for `[display]`.

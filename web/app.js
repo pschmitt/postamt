@@ -360,7 +360,6 @@ async function handOut(ids) {
 let scanner = null;
 
 const CAMERA_KEY = "postamt.camera";
-const ZOOM_KEY = "postamt.zoom";
 
 /// With more than one camera, the lens button steps through them.
 async function showLenses(view, mine) {
@@ -368,17 +367,6 @@ async function showLenses(view, mine) {
   if (mine.isFront && localStorage.getItem(CAMERA_KEY)) {
     localStorage.removeItem(CAMERA_KEY);
     return restartScanner();
-  }
-  const zooms = mine.zoomSteps;
-  if (zooms.length) {
-    const wanted = Number(localStorage.getItem(ZOOM_KEY)) || 1;
-    const zoom = zooms.includes(wanted) ? wanted : 1;
-    if (zoom !== 1) await mine.setZoom(zoom).catch(() => {});
-    if (scanner !== mine) return;
-    const button = $("[data-action=zoom]", view);
-    button.hidden = false;
-    button.textContent = `${zoom}×`;
-    button.dataset.next = String(zooms[(zooms.indexOf(zoom) + 1) % zooms.length]);
   }
   const cameras = await Scanner.cameras();
   if (scanner !== mine || cameras.length < 2) return;
@@ -420,7 +408,6 @@ function viewScan(view) {
     <header class="scanner-top">
       <a class="icon-btn" href="#/" aria-label="${esc(t("close"))}"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
       <span class="scanner-tools">
-        <button class="icon-btn icon-btn-zoom" data-action="zoom" hidden aria-label="${esc(t("zoom"))}"></button>
         <button class="icon-btn icon-btn-lens" data-action="lens" hidden aria-label="${esc(t("switchCamera"))}"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span class="lens-number"></span></button>
         <button class="icon-btn" data-action="torch" hidden aria-pressed="false" aria-label="${esc(t("torch"))}"><svg viewBox="0 0 24 24"><path d="M8 3h8l-1 6H9zM9 9h6v12H9zM12 13v3"/></svg></button>
       </span>
@@ -1109,16 +1096,6 @@ document.addEventListener("click", async (e) => {
       closeSheet();
       location.hash = "#/";
       return;
-    case "zoom": {
-      const zoom = Number(el.dataset.next);
-      if (await scanner?.setZoom(zoom).catch(() => false)) {
-        localStorage.setItem(ZOOM_KEY, String(zoom));
-        const steps = scanner.zoomSteps;
-        el.textContent = `${zoom}×`;
-        el.dataset.next = String(steps[(steps.indexOf(zoom) + 1) % steps.length]);
-      }
-      return;
-    }
     case "lens":
       localStorage.setItem(CAMERA_KEY, el.dataset.next);
       restartScanner();

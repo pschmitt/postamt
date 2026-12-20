@@ -201,26 +201,13 @@ export class Scanner {
   }
 
   /// The back cameras, once access was granted (before that they have no
-  /// ids). Phones often show one logical back camera that switches lenses
-  /// by zoom; the front camera is no use for labels.
+  /// ids). Many phones show one logical back camera that picks its own
+  /// lens; the front camera is no use for labels.
   static async cameras() {
     const devices = await navigator.mediaDevices.enumerateDevices?.().catch(() => []);
     return (devices ?? []).filter(
       (d) => d.kind === "videoinput" && d.deviceId && !isFrontCamera(d),
     );
-  }
-
-  /// The zoom steps this camera offers: 1×, 2×, 3× within its range.
-  get zoomSteps() {
-    const range = this.track?.getCapabilities?.().zoom;
-    if (!range || range.max < 2) return [];
-    return [1, 2, 3].filter((z) => z >= range.min && z <= range.max);
-  }
-
-  async setZoom(zoom) {
-    if (!this.zoomSteps.length) return false;
-    await this.track.applyConstraints({ advanced: [{ zoom }] });
-    return true;
   }
 
   get isFront() {

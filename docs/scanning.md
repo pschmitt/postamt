@@ -16,6 +16,7 @@ and suggests the best; the others show up as alternatives on the scan sheet.
 | DPD | Label barcode `%` + postcode (7) + parcel number (14) + service + country | sure |
 | Amazon | `TBA` + 12 digits | sure |
 | Amazon | `DE` + 10 digits (Amazon Logistics Germany) | sure |
+| Amazon | `ST…_001_v` package code (the DataMatrix at the bottom) | likely |
 | UPS | `1Z` + 16 letters and digits | sure |
 | DHL | `JJD…`, `JVGL…`, SSCC `00340434…` | sure |
 | Hermes | `H` + 19 or 20 digits | sure |

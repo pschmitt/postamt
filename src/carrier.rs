@@ -202,6 +202,10 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // Amazon Logistics Germany: "DE" and ten digits, printed under the
         // address and in the DataMatrix beside it.
         rule(r"^DE[0-9]{10}$", Amazon, &[], 95, 0),
+        // Amazon's package code in the DataMatrix at the bottom of the
+        // label ("ST", the short code printed under it, "_001_v"): enough
+        // to know the carrier when the tracking number is not read.
+        rule(r"^ST[0-9A-Z]{6,12}_[0-9]{3}_[A-Z]$", Amazon, &[], 70, 0),
         rule(r"^1Z[0-9A-Z]{16}$", Ups, &[], 100, 0),
         rule(r"^JJD[0-9]{10,22}$", Dhl, &[], 100, 0),
         rule(r"^JVGL[0-9]{10,20}$", Dhl, &[], 95, 0),
@@ -364,6 +368,9 @@ mod tests {
             ("STJdjNJGb7_001_v", 2),
         ]);
         assert_eq!(ranked[0].tracking, "DE6160204373");
+        assert_eq!(ranked[0].carrier, Carrier::Amazon);
+        // Only the package code read: still Amazon.
+        let ranked = best([("STnjCqsnFr_001_v", 3)]);
         assert_eq!(ranked[0].carrier, Carrier::Amazon);
     }
 

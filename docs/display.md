@@ -5,6 +5,11 @@ per neighbour with parcels waiting (name on the door, carriers, since when,
 how many) and a footer. Parcels without a recipient are grouped as "Weitere
 Sendungen". When more neighbours wait than fit, the last line counts the rest.
 
+Landscape panels and small ones (less than 700 pixels wide when upright) have
+layouts of their own with larger text, to be read from a few steps away. Their
+rows grow when few neighbours are waiting. An 800 x 480 panel shows four rows,
+or six in portrait (`rotate = 90` or `270`, depending on how it hangs).
+
 ## Endpoints
 
 | Path | Returns |
@@ -50,6 +55,12 @@ height = 480
 depth = 1         # PNG bits per pixel unless ?depth= says otherwise
 # rotate = 0
 # language = "en"
+
+[displays.flur-portrait]   # the same panel hung upright
+width = 800                # the size stays the panel's own
+height = 480
+rotate = 90                # or 270
+depth = 1
 ```
 
 `postamt render-display flur.png --panel flur` renders one without a server.

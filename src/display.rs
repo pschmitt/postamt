@@ -74,6 +74,9 @@ fn esc(text: &str) -> String {
     out
 }
 
+/// Average glyph width of both font families, in font sizes, with some slack.
+const GLYPH: f64 = 0.46;
+
 /// Cut text to roughly `max` average glyphs of the font size given.
 fn fit(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -171,6 +174,247 @@ pub fn waves(
     s
 }
 
+/// Sizes and positions of the page, in pixels.
+struct Layout {
+    margin: f64,
+    stamp_y: f64,
+    stamp_r: f64,
+    title_y: f64,
+    title_size: f64,
+    title_max: usize,
+    subtitle_y: f64,
+    subtitle_size: f64,
+    rule_y: f64,
+    rule_height: f64,
+    /// The footer's baseline above the "Stand" line's; 0 puts both on one line.
+    footer_raise: f64,
+    /// From the bottom margin up to the footer's line.
+    footer_height: f64,
+    footer_line: f64,
+    footer_size: f64,
+    updated_size: f64,
+    empty_title: f64,
+    empty_text: f64,
+    empty_gap: f64,
+    more_y: f64,
+    more_size: f64,
+    row: Row,
+    /// How much rows may grow when few neighbours are waiting.
+    max_zoom: f64,
+}
+
+/// One neighbour's line; the y values count from its top.
+struct Row {
+    height: f64,
+    name_y: f64,
+    name_size: f64,
+    detail_y: f64,
+    detail_size: f64,
+    badge_y: f64,
+    badge_width: f64,
+    badge_height: f64,
+    badge_radius: f64,
+    badge_stroke: f64,
+    count_y: f64,
+    count_size: f64,
+    word_y: f64,
+    word_size: f64,
+    line: f64,
+}
+
+impl Row {
+    fn scaled(&self, k: f64) -> Self {
+        Self {
+            height: self.height * k,
+            name_y: self.name_y * k,
+            name_size: self.name_size * k,
+            detail_y: self.detail_y * k,
+            detail_size: self.detail_size * k,
+            badge_y: self.badge_y * k,
+            badge_width: self.badge_width * k,
+            badge_height: self.badge_height * k,
+            badge_radius: self.badge_radius * k,
+            badge_stroke: self.badge_stroke * k,
+            count_y: self.count_y * k,
+            count_size: self.count_size * k,
+            word_y: self.word_y * k,
+            word_size: self.word_size * k,
+            line: self.line,
+        }
+    }
+}
+
+impl Layout {
+    fn new(cw: f64, ch: f64) -> Self {
+        if cw > ch {
+            Self::landscape((cw / 800.0).min(ch / 480.0))
+        } else if cw < 700.0 {
+            Self::small_portrait((cw / 480.0).min(ch / 800.0))
+        } else {
+            Self::portrait(cw.min(ch * 0.74) / 1072.0)
+        }
+    }
+
+    /// Drawn for a Kindle Paperwhite (1072 x 1448), read up close.
+    fn portrait(u: f64) -> Self {
+        // Small text stays readable on small 1-bit panels.
+        let small = |px: f64, min: f64| (px * u).max(min);
+        let margin = 64.0 * u;
+        let stamp_r = 92.0 * u;
+        Self {
+            margin,
+            stamp_y: margin + stamp_r,
+            stamp_r,
+            title_y: margin + 112.0 * u,
+            title_size: 136.0 * u,
+            title_max: 12,
+            subtitle_y: margin + 172.0 * u,
+            subtitle_size: small(34.0, 15.0),
+            rule_y: margin + 2.0 * stamp_r + 36.0 * u,
+            rule_height: 8.0 * u,
+            footer_raise: 0.0,
+            footer_height: 74.0 * u,
+            footer_line: 3.0 * u,
+            footer_size: small(32.0, 15.0),
+            updated_size: small(28.0, 13.0),
+            empty_title: 96.0 * u,
+            empty_text: 36.0 * u,
+            empty_gap: 70.0 * u,
+            more_y: 92.0 * u,
+            more_size: 44.0 * u,
+            row: Row {
+                height: 168.0 * u,
+                name_y: 92.0 * u,
+                name_size: 84.0 * u,
+                // Below the name, with room for the minimum detail size.
+                detail_y: 92.0 * u + (46.0 * u).max(small(32.0, 15.0) + 5.0),
+                detail_size: small(32.0, 15.0),
+                badge_y: 30.0 * u,
+                badge_width: 150.0 * u,
+                badge_height: 108.0 * u,
+                badge_radius: 10.0 * u,
+                badge_stroke: 4.0 * u,
+                count_y: 100.0 * u,
+                count_size: 72.0 * u,
+                word_y: 128.0 * u,
+                word_size: small(24.0, 10.0),
+                line: 2.0 * u,
+            },
+            max_zoom: 1.0,
+        }
+    }
+
+    /// Drawn for a 4.26" panel (800 x 480), read from a few steps away:
+    /// large text, narrow margins, four rows.
+    fn landscape(p: f64) -> Self {
+        Self {
+            margin: 18.0 * p,
+            stamp_y: 54.0 * p,
+            stamp_r: 43.0 * p,
+            title_y: 62.0 * p,
+            title_size: 66.0 * p,
+            title_max: 16,
+            subtitle_y: 92.0 * p,
+            subtitle_size: 25.0 * p,
+            rule_y: 104.0 * p,
+            rule_height: 4.0 * p,
+            footer_raise: 0.0,
+            footer_height: 34.0 * p,
+            footer_line: 2.0 * p,
+            footer_size: 25.0 * p,
+            updated_size: 21.0 * p,
+            empty_title: 100.0 * p,
+            empty_text: 34.0 * p,
+            empty_gap: 58.0 * p,
+            more_y: 52.0 * p,
+            more_size: 36.0 * p,
+            row: Row {
+                height: 80.0 * p,
+                name_y: 43.0 * p,
+                name_size: 50.0 * p,
+                detail_y: 69.0 * p,
+                detail_size: 23.0 * p,
+                badge_y: 8.0 * p,
+                badge_width: 92.0 * p,
+                badge_height: 64.0 * p,
+                badge_radius: 6.0 * p,
+                badge_stroke: 2.5 * p,
+                count_y: 45.0 * p,
+                count_size: 44.0 * p,
+                word_y: 65.0 * p,
+                word_size: 19.0 * p,
+                line: 2.0 * p,
+            },
+            max_zoom: 1.5,
+        }
+    }
+
+    /// The 4.26" panel turned upright (480 x 800), as large as `landscape`:
+    /// six rows, the footer on two lines.
+    fn small_portrait(p: f64) -> Self {
+        Self {
+            margin: 18.0 * p,
+            stamp_y: 54.0 * p,
+            stamp_r: 43.0 * p,
+            title_y: 78.0 * p,
+            title_size: 80.0 * p,
+            title_max: 8,
+            subtitle_y: 126.0 * p,
+            subtitle_size: 28.0 * p,
+            rule_y: 140.0 * p,
+            rule_height: 4.0 * p,
+            footer_raise: 26.0 * p,
+            footer_height: 56.0 * p,
+            footer_line: 2.0 * p,
+            footer_size: 22.0 * p,
+            updated_size: 21.0 * p,
+            empty_title: 86.0 * p,
+            empty_text: 25.0 * p,
+            empty_gap: 50.0 * p,
+            more_y: 58.0 * p,
+            more_size: 30.0 * p,
+            row: Row {
+                height: 96.0 * p,
+                name_y: 48.0 * p,
+                name_size: 44.0 * p,
+                detail_y: 78.0 * p,
+                detail_size: 23.0 * p,
+                badge_y: 12.0 * p,
+                badge_width: 92.0 * p,
+                badge_height: 72.0 * p,
+                badge_radius: 6.0 * p,
+                badge_stroke: 2.5 * p,
+                count_y: 53.0 * p,
+                count_size: 48.0 * p,
+                word_y: 76.0 * p,
+                word_size: 20.0 * p,
+                line: 2.0 * p,
+            },
+            max_zoom: 1.5,
+        }
+    }
+}
+
+/// The line under a name: the carriers and since when the oldest one waits.
+fn detail(g: &DisplayGroup, words: &Words, tz: &TimeZone) -> String {
+    let carriers: Vec<&str> = g
+        .carriers
+        .split(',')
+        .filter_map(Carrier::parse)
+        .map(Carrier::name)
+        .filter(|n| !n.is_empty())
+        .collect();
+    let mut detail = carriers.join(", ");
+    if let Some(since) = zoned(g.oldest, tz) {
+        if !detail.is_empty() {
+            detail.push_str(", ");
+        }
+        let day = words.weekdays[since.weekday().to_monday_zero_offset() as usize];
+        let _ = write!(detail, "{} {day} {}", words.since, since.strftime("%d.%m."));
+    }
+    detail
+}
+
 pub fn svg(page: &Page) -> String {
     let cfg = page.config;
     let words = if cfg.language == "en" { &EN } else { &DE };
@@ -181,10 +425,8 @@ pub fn svg(page: &Page) -> String {
     } else {
         (w, h)
     };
-    let u = cw.min(ch * 0.74) / 1072.0;
-    // Small text stays readable on small 1-bit panels.
-    let small = |px: f64, min: f64| (px * u).max(min);
-    let m = 64.0 * u;
+    let l = Layout::new(cw, ch);
+    let m = l.margin;
     let ink = "#000";
     let grey = "#555";
 
@@ -203,9 +445,10 @@ pub fn svg(page: &Page) -> String {
 
     // Masthead: title and subtitle left, postmark with waves right.
     let now = Timestamp::now().to_zoned_datetime(page.tz.clone());
-    let r = 92.0 * u;
+    let r = l.stamp_r;
+    let u = r / 92.0;
     let pcx = cw - m - r - 150.0 * u;
-    let pcy = m + r;
+    let pcy = l.stamp_y;
     s.push_str(&postmark(
         pcx,
         pcy,
@@ -227,25 +470,25 @@ pub fn svg(page: &Page) -> String {
     let _ = write!(
         s,
         r#"<text x="{m}" y="{ty}" font-family="Barlow Condensed" font-weight="700" font-size="{fs}" fill="{ink}">{t}</text>"#,
-        ty = m + 112.0 * u,
-        fs = 136.0 * u,
-        t = esc(&fit(&cfg.title, 12)),
+        ty = l.title_y,
+        fs = l.title_size,
+        t = esc(&fit(&cfg.title, l.title_max)),
     );
     if let Some(sub) = &cfg.subtitle {
         let _ = write!(
             s,
             r#"<text x="{m}" y="{sy}" font-size="{fs}" font-weight="500" fill="{grey}">{t}</text>"#,
-            sy = m + 172.0 * u,
-            fs = small(34.0, 15.0),
+            sy = l.subtitle_y,
+            fs = l.subtitle_size,
             t = esc(&fit(sub, 34)),
         );
     }
-    let rule_y = m + 2.0 * r + 36.0 * u;
+    let rule_y = l.rule_y;
     let _ = write!(
         s,
         r#"<rect x="{m}" y="{rule_y}" width="{rw}" height="{rh}" fill="{ink}"/>"#,
         rw = cw - 2.0 * m,
-        rh = 8.0 * u,
+        rh = l.rule_height,
     );
 
     // Footer.
@@ -253,15 +496,16 @@ pub fn svg(page: &Page) -> String {
     let _ = write!(
         s,
         r#"<rect x="{m}" y="{fy}" width="{rw}" height="{rh}" fill="{ink}"/>"#,
-        fy = footer_y - 74.0 * u,
+        fy = footer_y - l.footer_height,
         rw = cw - 2.0 * m,
-        rh = 3.0 * u,
+        rh = l.footer_line,
     );
     if let Some(footer) = &cfg.footer {
         let _ = write!(
             s,
-            r#"<text x="{m}" y="{footer_y}" font-size="{fs}" font-weight="600" fill="{ink}">{t}</text>"#,
-            fs = small(32.0, 15.0),
+            r#"<text x="{m}" y="{y}" font-size="{fs}" font-weight="600" fill="{ink}">{t}</text>"#,
+            y = footer_y - l.footer_raise,
+            fs = l.footer_size,
             t = esc(&fit(footer, 46)),
         );
     }
@@ -270,85 +514,91 @@ pub fn svg(page: &Page) -> String {
             s,
             r#"<text x="{x}" y="{footer_y}" font-size="{fs}" font-weight="500" fill="{grey}" text-anchor="end">{label} {when}</text>"#,
             x = cw - m,
-            fs = small(28.0, 13.0),
+            fs = l.updated_size,
             label = words.updated,
             when = changed.strftime("%d.%m. %H:%M"),
         );
     }
 
     // The list.
-    let top = rule_y + 8.0 * u;
-    let bottom = footer_y - 74.0 * u;
+    let top = rule_y + l.rule_height;
+    let bottom = footer_y - l.footer_height;
     if page.groups.is_empty() {
         let mid = top + (bottom - top) * 0.45;
         let _ = write!(
             s,
             r#"<text x="{x}" y="{mid}" text-anchor="middle" font-family="Barlow Condensed" font-weight="700" font-size="{f1}" fill="{ink}">{t}</text><text x="{x}" y="{y2}" text-anchor="middle" font-size="{f2}" font-weight="500" fill="{grey}">{d}</text>"#,
             x = cw / 2.0,
-            f1 = 96.0 * u,
-            y2 = mid + 70.0 * u,
-            f2 = 36.0 * u,
+            f1 = l.empty_title,
+            y2 = mid + l.empty_gap,
+            f2 = l.empty_text,
             t = words.empty_title,
             d = words.empty_text,
         );
     } else {
-        let row = 168.0 * u;
-        let fits = (((bottom - top) / row).floor() as usize).max(1);
+        // The slack keeps rounding from costing a row that just fits.
+        let fits = (((bottom - top) / l.row.height + 0.01).floor() as usize).max(1);
         let (shown, hidden) = if page.groups.len() > fits {
             (fits - 1, page.groups.len() - (fits - 1))
         } else {
             (page.groups.len(), 0)
         };
-        for (i, g) in page.groups.iter().take(shown).enumerate() {
+        let lines = shown + usize::from(hidden > 0);
+        let rows: Vec<(&str, String, i64)> = page.groups[..shown]
+            .iter()
+            .map(|g| {
+                let label = g.label.as_deref().unwrap_or(words.unassigned);
+                (label, detail(g, words, page.tz), g.count)
+            })
+            .collect();
+        // Rows grow into the free space, as long as the longest text still fits.
+        let widest = rows
+            .iter()
+            .map(|(label, detail, _)| {
+                let name = l.row.name_size * label.chars().count() as f64;
+                let detail = l.row.detail_size * detail.chars().count() as f64;
+                GLYPH * name.max(detail)
+            })
+            .fold(0.0, f64::max);
+        let zoom = ((bottom - top) / (l.row.height * lines as f64))
+            .min((cw - 2.0 * m) / (l.row.badge_width + widest))
+            .clamp(1.0, l.max_zoom);
+        let rw = l.row.scaled(zoom);
+        let row = rw.height;
+        for (i, (label, detail, count)) in rows.iter().enumerate() {
             let y = top + row * i as f64;
-            let label = g.label.as_deref().unwrap_or(words.unassigned);
-            let carriers: Vec<&str> = g
-                .carriers
-                .split(',')
-                .filter_map(Carrier::parse)
-                .map(Carrier::name)
-                .filter(|n| !n.is_empty())
-                .collect();
-            let mut detail = carriers.join(", ");
-            if let Some(since) = zoned(g.oldest, page.tz) {
-                if !detail.is_empty() {
-                    detail.push_str(", ");
-                }
-                let day = words.weekdays[since.weekday().to_monday_zero_offset() as usize];
-                let _ = write!(detail, "{} {day} {}", words.since, since.strftime("%d.%m."));
-            }
             // Count badge on the right.
-            let bw = 150.0 * u;
+            let bw = rw.badge_width;
             let bx = cw - m - bw;
+            let glyphs = |size: f64| ((bx - m) / (GLYPH * size)) as usize;
             let _ = write!(
                 s,
                 r#"<text x="{m}" y="{ny}" font-family="Barlow Condensed" font-weight="700" font-size="{nf}" fill="{ink}">{name}</text><text x="{m}" y="{dy}" font-size="{df}" font-weight="500" fill="{grey}">{detail}</text><rect x="{bx}" y="{by}" width="{bw}" height="{bh}" rx="{br}" fill="none" stroke="{ink}" stroke-width="{bs}"/><text x="{tx}" y="{ty}" text-anchor="middle" font-family="Barlow Condensed" font-weight="700" font-size="{cf}" fill="{ink}">{count}</text><text x="{tx}" y="{wy}" text-anchor="middle" font-size="{wf}" font-weight="600" fill="{ink}">{word}</text>"#,
-                ny = y + 92.0 * u,
-                nf = 84.0 * u,
-                name = esc(&fit(label, 20)),
-                // Below the name, with room for the minimum detail size.
-                dy = y + 92.0 * u + (46.0 * u).max(small(32.0, 15.0) + 5.0),
-                df = small(32.0, 15.0),
-                detail = esc(&fit(&detail, 40)),
-                by = y + 30.0 * u,
-                bh = 108.0 * u,
-                br = 10.0 * u,
-                bs = 4.0 * u,
+                ny = y + rw.name_y,
+                nf = rw.name_size,
+                name = esc(&fit(label, glyphs(rw.name_size))),
+                dy = y + rw.detail_y,
+                df = rw.detail_size,
+                detail = esc(&fit(detail, glyphs(rw.detail_size))),
+                by = y + rw.badge_y,
+                bh = rw.badge_height,
+                br = rw.badge_radius,
+                bs = rw.badge_stroke,
                 tx = bx + bw / 2.0,
-                ty = y + 100.0 * u,
-                cf = 72.0 * u,
-                count = g.count,
-                wy = y + 128.0 * u,
-                wf = small(24.0, 10.0),
-                word = (words.parcels)(g.count),
+                ty = y + rw.count_y,
+                cf = rw.count_size,
+                count = count,
+                wy = y + rw.word_y,
+                wf = rw.word_size,
+                word = (words.parcels)(*count),
             );
             if i + 1 < shown || hidden > 0 {
                 let _ = write!(
                     s,
                     r#"<rect x="{m}" y="{ly}" width="{lw}" height="{lh}" fill="{grey}"/>"#,
-                    ly = y + row - 1.0 * u,
+                    ly = y + row - rw.line / 2.0,
                     lw = cw - 2.0 * m,
-                    lh = 2.0 * u,
+                    lh = rw.line,
                 );
             }
         }
@@ -357,8 +607,8 @@ pub fn svg(page: &Page) -> String {
             let _ = write!(
                 s,
                 r#"<text x="{m}" y="{ty}" font-size="{fs}" font-weight="600" fill="{ink}">{t}</text>"#,
-                ty = y + 92.0 * u,
-                fs = 44.0 * u,
+                ty = y + l.more_y * zoom,
+                fs = l.more_size * zoom,
                 t = esc(&(words.more)(hidden)),
             );
         }
@@ -512,6 +762,64 @@ mod tests {
         let groups: Vec<_> = (0..20).map(|i| group(Some(&format!("N{i}")), 1)).collect();
         let s = page_svg(&groups, 0);
         assert!(s.contains("weitere"));
+    }
+
+    /// The page of the 4.26" panel with `n` neighbours. POSTAMT_TEST_PNG_DIR
+    /// keeps the images, to look at.
+    fn small_panel(n: usize, rotate: u16) -> String {
+        let config = DisplayConfig {
+            width: 800,
+            height: 480,
+            rotate,
+            subtitle: Some("Paketannahme bei Muster".into()),
+            footer: Some("Bitte klingeln, wir geben Pakete gern heraus.".into()),
+            ..DisplayConfig::default()
+        };
+        let names = [
+            "Müller",
+            "Familie Oberhuber",
+            "Schneider-Lang",
+            "Yıldız",
+            "Weber",
+            "Nowak",
+            "Schulz",
+        ];
+        let groups: Vec<_> = names[..n].iter().map(|l| group(Some(l), 2)).collect();
+        let s = svg(&Page {
+            config: &config,
+            groups: &groups,
+            last_change: Some(1_797_000_000_000),
+            tz: &TimeZone::get("Europe/Berlin").unwrap(),
+        });
+        if let Ok(dir) = std::env::var("POSTAMT_TEST_PNG_DIR") {
+            let file = std::path::Path::new(&dir).join(format!("r{rotate}-{n}.png"));
+            std::fs::write(file, png(&s, Depth::One).unwrap()).unwrap();
+        }
+        s
+    }
+
+    #[test]
+    fn small_landscape_fits_four_and_grows() {
+        assert!(small_panel(0, 0).contains("Keine Pakete"));
+        assert!(small_panel(1, 0).contains(r#"font-size="75""#));
+        assert!(small_panel(2, 0).contains(r#"font-size="75""#));
+        let four = small_panel(4, 0);
+        assert!(four.contains(r#"font-size="50""#));
+        assert!(!four.contains("weitere –"));
+        assert!(small_panel(5, 0).contains("und 2 weitere –"));
+    }
+
+    #[test]
+    fn small_portrait_fits_six_and_keeps_names() {
+        assert!(small_panel(0, 90).contains("Keine Pakete"));
+        // The rows grow, but only until a line would be cut.
+        let one = small_panel(1, 90);
+        assert!(!one.contains(r#"font-size="44""#));
+        assert!(one.contains("DHL, Hermes, seit Fr 11.12."));
+        // The long name keeps the rows from growing instead of being cut.
+        assert!(small_panel(2, 90).contains(">Familie Oberhuber<"));
+        assert!(!small_panel(6, 90).contains("weitere –"));
+        assert!(small_panel(7, 90).contains("und 2 weitere –"));
     }
 
     #[test]

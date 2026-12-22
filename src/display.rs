@@ -403,11 +403,13 @@ impl Depth {
 pub fn png(svg: &str, depth: Depth) -> anyhow::Result<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
 
-    let options = usvg::Options {
-        fontdb: fontdb(),
-        ..usvg::Options::default()
+    let font = usvg::FontdbResolver::new(fontdb);
+    let resolvers = usvg::Resolvers {
+        font: &font,
+        ..usvg::Resolvers::default()
     };
-    let tree = usvg::Tree::from_str(svg, &options).context("parsing the display SVG")?;
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &resolvers)
+        .context("parsing the display SVG")?;
     let size = tree.size().to_int_size();
     let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height())
         .context("allocating the display image")?;

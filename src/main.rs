@@ -9,6 +9,7 @@ mod recognise;
 mod state;
 mod store;
 mod web;
+mod webhook;
 
 use std::path::PathBuf;
 
@@ -71,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command.unwrap_or(Command::Serve) {
         Command::CheckConfig => {
             config.display_token()?;
+            config.webhook.resolve()?;
             println!("configuration ok");
             Ok(())
         }
@@ -248,6 +250,47 @@ mod tests {
         let (_, body) = call(&app, "GET", "/api/ledger", None).await;
         let l: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(l.as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn webhook_reports_parcel_changes() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let receiver = Router::new().route(
+            "/hook",
+            axum::routing::post(
+                move |axum::Json(v): axum::Json<serde_json::Value>| async move {
+                    tx.send(v).unwrap();
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, receiver).await });
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::load(None).unwrap();
+        config.database = dir.path().join("t.sqlite3");
+        config.webhook.url = Some(format!("http://{addr}/hook"));
+        let pool = store::open(&config.database).await.unwrap();
+        let app = app(AppState::new(pool, config).unwrap(), None);
+
+        // A new neighbour has no parcels yet: no call.
+        let neighbour = serde_json::json!({ "name": "Müller" });
+        call(&app, "POST", "/api/neighbours", Some(neighbour)).await;
+        let parcel = serde_json::json!({ "tracking": "01234567890123", "carrier": "dpd" });
+        let (s, body) = call(&app, "POST", "/api/parcels", Some(parcel)).await;
+        assert_eq!(s, StatusCode::CREATED);
+        let p: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let uri = format!("/api/parcels/{}/hand-out", p["id"]);
+        call(&app, "POST", &uri, None).await;
+
+        for event in ["parcel.received", "parcel.handed_out"] {
+            let got = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(got, serde_json::json!({ "event": event, "id": p["id"] }));
+        }
     }
 
     #[tokio::test]

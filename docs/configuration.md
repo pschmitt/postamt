@@ -32,6 +32,29 @@ See [Scanning](scanning.md).
 See [Door display](display.md) for `[display]` and the panels in
 `[displays.<name>]`.
 
+## Webhook
+
+Off by default. With a URL, postamt sends it a `POST` whenever something
+changes that can show on the door display.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `webhook.url` | none | The `http://` or `https://` URL to call. |
+| `webhook.url_file` | none | File with the URL, when the address is a secret. Set one of the two. |
+
+The body names the change and the id of the parcel or neighbour, nothing
+else:
+
+```json
+{ "event": "parcel.received", "id": 42 }
+```
+
+Events: `parcel.received`, `parcel.updated`, `parcel.handed_out`,
+`parcel.taken_back`, `parcel.deleted`, `neighbour.updated` and
+`neighbour.archived`. A call that fails is tried twice more within a few
+seconds, then dropped, so keep a slow poll as a fallback. See
+[Door display](display.md#home-assistant-webhook) for Home Assistant.
+
 ## Sign-in
 
 Without `[auth]`, everyone who reaches the app can use it. With it, the app

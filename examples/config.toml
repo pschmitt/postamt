@@ -41,6 +41,13 @@ languages = "deu+eng"
 # (ocr-photos/), to see why a label was not read.
 # keep_photos = 0
 
+# POST to this URL whenever a parcel changes, for example a Home Assistant
+# webhook that updates the door display. Off by default.
+# [webhook]
+# url = "http://homeassistant.example.org:8123/api/webhook/postamt"
+# Instead of url, when the address is a secret:
+# url_file = "/run/secrets/postamt-webhook-url"
+
 # OpenID Connect sign-in (Kanidm and others). Without [auth] the app is open
 # to anyone who reaches it. The door display (/display*) is never behind it.
 [auth]

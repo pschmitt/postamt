@@ -74,3 +74,29 @@ gets its images from Home Assistant. Have Home Assistant fetch
 display. A Kindle with a browser can open `/display` instead. For an
 OpenDisplay panel, give it its own `[displays.<name>]` and fetch
 `/display/<name>.png`.
+
+## Home Assistant webhook
+
+Polling `/display.json` finds a change within the poll interval. To update
+the display right away, let postamt call Home Assistant
+([`webhook.url`](configuration.md#webhook)) and refresh the sensor that
+reads `/display.json` there:
+
+```toml
+[webhook]
+url = "http://homeassistant.example.org:8123/api/webhook/postamt"
+```
+
+```yaml
+triggers:
+  - trigger: webhook
+    webhook_id: postamt
+    allowed_methods: [POST]
+    local_only: true
+actions:
+  - action: homeassistant.update_entity
+    data:
+      entity_id: sensor.postamt_display_etag
+```
+
+Keep the poll: it catches a missed call and the new date at midnight.

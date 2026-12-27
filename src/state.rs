@@ -7,6 +7,7 @@ use tokio::sync::broadcast;
 
 use crate::config::Config;
 use crate::store;
+use crate::webhook::{Change, Webhook};
 
 /// The last rendered PNG and the ETag it was rendered for.
 pub type PngCache = Arc<Mutex<Option<(String, Arc<Vec<u8>>)>>>;
@@ -20,12 +21,14 @@ pub struct AppState {
     events: broadcast::Sender<u64>,
     revision: Arc<AtomicU64>,
     pub png_cache: PngCache,
+    webhook: Option<Webhook>,
 }
 
 impl AppState {
     pub fn new(pool: SqlitePool, config: Config) -> anyhow::Result<Self> {
         let tz = TimeZone::get(&config.timezone)?;
         let display_token = config.display_token()?.map(Arc::from);
+        let webhook = config.webhook.resolve()?.map(Webhook::start).transpose()?;
         let (events, _) = broadcast::channel(64);
         // Start from the clock, so clients notice a restart as a change.
         let revision = u64::try_from(store::now()).unwrap_or_default();
@@ -37,6 +40,7 @@ impl AppState {
             events,
             revision: Arc::new(AtomicU64::new(revision)),
             png_cache: Arc::default(),
+            webhook,
         })
     }
 
@@ -55,5 +59,14 @@ impl AppState {
         }
         let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.events.send(revision);
+    }
+
+    /// Like [`Self::changed`], and call the webhook. For changes that can
+    /// show on the door display.
+    pub async fn changed_with(&self, change: Change, id: i64) {
+        self.changed().await;
+        if let Some(webhook) = &self.webhook {
+            webhook.send(change, id);
+        }
     }
 }

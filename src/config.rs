@@ -27,6 +27,9 @@ pub struct Config {
     /// Reading the recipient from a photo of the label.
     #[serde(default)]
     pub ocr: crate::recognise::OcrConfig,
+    /// Called when the stock changes. Off without a URL.
+    #[serde(default)]
+    pub webhook: crate::webhook::WebhookConfig,
     /// OpenID Connect sign-in. Without it, the app is open to anyone who
     /// reaches it.
     pub auth: Option<crate::auth::AuthConfig>,

@@ -27,6 +27,9 @@ hand them out, and show what is waiting on an e-ink display at the door.</p>
 - **Door display**: a greyscale PNG (8, 4 or 1 bit) at the panel's size and
   rotation, for a Kindle or an OpenDisplay e-paper panel. See
   [Door display](docs/display.md).
+- **Webhook** (optional) on every parcel change, so Home Assistant can update
+  the door display right away. See
+  [Configuration](docs/configuration.md#webhook).
 - **Installable web app** (PWA) for phones, with live updates between devices
   (server-sent events), German and English.
 - **OpenID Connect sign-in** (PKCE), with an optional trusted proxy header so
@@ -64,7 +67,7 @@ scan the first parcel.
 
 | Topic | Description |
 | --- | --- |
-| [Configuration](docs/configuration.md) | Every config key, sign-in and the reverse proxy. |
+| [Configuration](docs/configuration.md) | Every config key, the webhook, sign-in and the reverse proxy. |
 | [Scanning](docs/scanning.md) | How codes are read and tracking numbers recognised. |
 | [Door display](docs/display.md) | Image endpoints, Kindle and OpenDisplay, Home Assistant. |
 

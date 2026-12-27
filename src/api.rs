@@ -16,6 +16,7 @@ use tokio_stream::{Stream, StreamExt};
 use crate::carrier::{self, Carrier, Classification};
 use crate::state::AppState;
 use crate::store::{self, Neighbour, NeighbourInput, Parcel, ParcelInput, StoreError};
+use crate::webhook::Change;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -347,7 +348,7 @@ async fn receive(
 ) -> Result<(StatusCode, Json<Parcel>), ApiError> {
     let parcel = store::receive(&state.pool, input).await?;
     tracing::info!(id = parcel.id, carrier = %parcel.carrier, "parcel received");
-    state.changed().await;
+    state.changed_with(Change::ParcelReceived, parcel.id).await;
     Ok((StatusCode::CREATED, Json(parcel)))
 }
 
@@ -357,7 +358,7 @@ async fn update_parcel(
     Json(input): Json<ParcelInput>,
 ) -> ApiResult<Parcel> {
     let parcel = store::update_parcel(&state.pool, id, input).await?;
-    state.changed().await;
+    state.changed_with(Change::ParcelUpdated, id).await;
     Ok(Json(parcel))
 }
 
@@ -366,7 +367,7 @@ async fn delete_parcel(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     store::delete_parcel(&state.pool, id).await?;
-    state.changed().await;
+    state.changed_with(Change::ParcelDeleted, id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -383,13 +384,13 @@ async fn hand_out(
     let to = body.and_then(|Json(b)| b.to);
     let parcel = store::hand_out(&state.pool, id, to).await?;
     tracing::info!(id, "parcel handed out");
-    state.changed().await;
+    state.changed_with(Change::ParcelHandedOut, id).await;
     Ok(Json(parcel))
 }
 
 async fn take_back(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Parcel> {
     let parcel = store::take_back(&state.pool, id).await?;
-    state.changed().await;
+    state.changed_with(Change::ParcelTakenBack, id).await;
     Ok(Json(parcel))
 }
 
@@ -412,7 +413,7 @@ async fn update_neighbour(
     Json(input): Json<NeighbourInput>,
 ) -> ApiResult<Neighbour> {
     let neighbour = store::update_neighbour(&state.pool, id, input).await?;
-    state.changed().await;
+    state.changed_with(Change::NeighbourUpdated, id).await;
     Ok(Json(neighbour))
 }
 
@@ -421,7 +422,7 @@ async fn archive_neighbour(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     store::archive_neighbour(&state.pool, id).await?;
-    state.changed().await;
+    state.changed_with(Change::NeighbourArchived, id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -24,6 +24,14 @@ footer = "Bitte klingeln, wir geben Pakete gern heraus."
 # it. Not set by default.
 postcode = "12345"
 
+# One more panel, at /display/flur.png. With refresh, the app has a button
+# that asks the webhook's receiver to update it.
+# [displays.flur]
+# width = 800
+# height = 480
+# depth = 1
+# refresh = true
+
 # Reading the recipient from a photo of the label, with Tesseract. The words
 # are matched against the neighbours only; the photo is not stored.
 [ocr]

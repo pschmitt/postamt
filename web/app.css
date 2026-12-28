@@ -763,6 +763,11 @@ main {
   font: 500 1rem var(--font);
 }
 
+.door-refresh {
+  margin: -0.75rem 0 1.5rem;
+  text-align: center;
+}
+
 .door-links {
   margin: 0 0 1rem;
   display: grid;

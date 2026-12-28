@@ -265,16 +265,25 @@ fn authorised(state: &AppState, query: &DisplayQuery, headers: &HeaderMap) -> Re
 }
 
 async fn render_svg(state: &AppState, cfg: &DisplayConfig) -> Result<String, Response> {
+    render_with(state, cfg, display::svg).await
+}
+
+async fn render_with<T>(
+    state: &AppState,
+    cfg: &DisplayConfig,
+    render: impl FnOnce(&Page) -> T,
+) -> Result<T, Response> {
     let fail = |err: store::StoreError| {
         tracing::error!(%err, "reading the display data failed");
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
     };
     let groups = store::display_groups(&state.pool).await.map_err(fail)?;
     let last_change = store::last_change(&state.pool).await.map_err(fail)?;
-    Ok(display::svg(&Page {
+    Ok(render(&Page {
         config: cfg,
         groups: &groups,
         last_change,
+        now: jiff::Timestamp::now(),
         tz: &state.tz,
     }))
 }
@@ -393,7 +402,8 @@ async fn png_response(
         .into_response()
 }
 
-/// For pollers such as Home Assistant: push the image when `etag` changes.
+/// For pollers such as Home Assistant: push the image when `etag` changes, or
+/// `content` to leave out the updates for the date alone.
 async fn display_json(
     State(state): State<AppState>,
     Query(query): Query<DisplayQuery>,
@@ -409,18 +419,25 @@ async fn json_response(state: &AppState, d: &DisplayConfig, depth: Option<u8>) -
     let Some(depth) = Depth::parse(depth) else {
         return (StatusCode::BAD_REQUEST, "depth must be 1, 4 or 8").into_response();
     };
-    let svg = match render_svg(state, d).await {
-        Ok(svg) => svg,
+    let rendered = render_with(state, d, |page| {
+        (
+            etag_of(&display::svg(page), depth),
+            etag_of(&display::content_svg(page), depth),
+            page.groups.iter().map(|g| g.count).sum::<i64>(),
+            page.groups.len(),
+        )
+    });
+    let (etag, content, parcels, recipients) = match rendered.await {
+        Ok(r) => r,
         Err(r) => return r,
     };
-    let groups = store::display_groups(&state.pool).await.unwrap_or_default();
-    let parcels: i64 = groups.iter().map(|g| g.count).sum();
     axum::Json(serde_json::json!({
-        "etag": etag_of(&svg, depth).trim_matches('"'),
+        "etag": etag.trim_matches('"'),
+        "content": content.trim_matches('"'),
         "width": d.width,
         "height": d.height,
         "parcels": parcels,
-        "recipients": groups.len(),
+        "recipients": recipients,
     }))
     .into_response()
 }

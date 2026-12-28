@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
             "/api/neighbours/{id}",
             put(update_neighbour).delete(archive_neighbour),
         )
+        .route("/api/display/{panel}/refresh", post(refresh_display))
         .route("/api/events", get(events))
 }
 
@@ -105,6 +106,8 @@ struct PanelInfo {
     width: u32,
     height: u32,
     depth: Option<u8>,
+    /// It can be updated on request.
+    refresh: bool,
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult<Overview> {
@@ -133,6 +136,7 @@ async fn overview(State(state): State<AppState>) -> ApiResult<Overview> {
                     width: p.width,
                     height: p.height,
                     depth: p.depth,
+                    refresh: p.refresh && state.webhook.is_some(),
                 })
                 .collect(),
         },
@@ -424,6 +428,31 @@ async fn archive_neighbour(
     store::archive_neighbour(&state.pool, id).await?;
     state.changed_with(Change::NeighbourArchived, id).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Have the webhook's receiver update a named panel now.
+async fn refresh_display(
+    State(state): State<AppState>,
+    Path(panel): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let Some(webhook) = &state.webhook else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "no webhook configured" }),
+        ));
+    };
+    if !state.config.displays.get(&panel).is_some_and(|p| p.refresh) {
+        return Err(StoreError::NotFound.into());
+    }
+    webhook.refresh(&panel).await.map_err(|err| {
+        tracing::warn!(%err, panel, "asking for a display update failed");
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            json!({ "error": "the webhook did not answer" }),
+        )
+    })?;
+    tracing::info!(panel, "display update requested");
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Server-sent events: `revision` whenever the stock changes.

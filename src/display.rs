@@ -57,6 +57,8 @@ pub struct Page<'a> {
     pub groups: &'a [DisplayGroup],
     /// When the stock last changed (ms); shown as "Stand".
     pub last_change: Option<i64>,
+    /// Today's date goes into the postmark.
+    pub now: Timestamp,
     pub tz: &'a TimeZone,
 }
 
@@ -415,6 +417,16 @@ fn detail(g: &DisplayGroup, words: &Words, tz: &TimeZone) -> String {
     detail
 }
 
+/// The page without what changes on its own: the date in the postmark and the
+/// time of the last change. Equal as long as the parcels shown are the same.
+pub fn content_svg(page: &Page) -> String {
+    svg(&Page {
+        last_change: None,
+        now: Timestamp::UNIX_EPOCH,
+        ..*page
+    })
+}
+
 pub fn svg(page: &Page) -> String {
     let cfg = page.config;
     let words = if cfg.language == "en" { &EN } else { &DE };
@@ -444,7 +456,7 @@ pub fn svg(page: &Page) -> String {
     );
 
     // Masthead: title and subtitle left, postmark with waves right.
-    let now = Timestamp::now().to_zoned_datetime(page.tz.clone());
+    let now = page.now.to_zoned_datetime(page.tz.clone());
     let r = l.stamp_r;
     let u = r / 92.0;
     let pcx = cw - m - r - 150.0 * u;
@@ -732,6 +744,7 @@ mod tests {
             config: &config,
             groups,
             last_change: Some(1_797_000_000_000),
+            now: Timestamp::now(),
             tz: &tz,
         })
     }
@@ -755,6 +768,28 @@ mod tests {
         assert!(s.contains("&lt;EG&gt;"));
         let png = png(&s, Depth::Eight).unwrap();
         assert_eq!(&png[1..4], b"PNG");
+    }
+
+    #[test]
+    fn content_ignores_the_date_and_the_change_time() {
+        let config = DisplayConfig::default();
+        let tz = TimeZone::get("Europe/Berlin").unwrap();
+        let one = [group(Some("Müller"), 1)];
+        let two = [group(Some("Müller"), 2)];
+        let page = |groups, ms| Page {
+            config: &config,
+            groups,
+            last_change: Some(ms),
+            now: Timestamp::from_millisecond(ms).unwrap(),
+            tz: &tz,
+        };
+        let (day, next) = (1_797_000_000_000, 1_797_000_000_000 + 86_400_000);
+        assert_ne!(svg(&page(&one, day)), svg(&page(&one, next)));
+        assert_eq!(
+            content_svg(&page(&one, day)),
+            content_svg(&page(&one, next))
+        );
+        assert_ne!(content_svg(&page(&one, day)), content_svg(&page(&two, day)));
     }
 
     #[test]
@@ -789,6 +824,7 @@ mod tests {
             config: &config,
             groups: &groups,
             last_change: Some(1_797_000_000_000),
+            now: Timestamp::now(),
             tz: &TimeZone::get("Europe/Berlin").unwrap(),
         });
         if let Ok(dir) = std::env::var("POSTAMT_TEST_PNG_DIR") {

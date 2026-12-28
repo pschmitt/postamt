@@ -940,7 +940,7 @@ function viewLedger(view) {
 
 // ---------------------------------------------------------------- door
 
-function doorPanel({ name, width, height, depth }) {
+function doorPanel({ name, width, height, depth, refresh }) {
   const origin = location.origin;
   const token = state.display.protected ? "?token=…" : "";
   const base = name ? `${origin}/display/${name}` : `${origin}/display`;
@@ -956,6 +956,11 @@ function doorPanel({ name, width, height, depth }) {
     <figure class="reader ${width > height ? "reader-wide" : ""}" style="--ratio: ${width} / ${height}">
       <img src="/api/display.png?${preview}" width="${width}" height="${height}" alt="${esc(t("doorTitle"))}">
     </figure>
+    ${
+      refresh
+        ? `<p class="door-refresh"><button class="btn btn-primary" data-action="refresh-display" data-panel="${esc(name)}">${esc(t("doorRefresh"))}</button></p>`
+        : ""
+    }
     <dl class="door-links">${links
       .map(
         ([label, url]) => `<div><dt>${esc(label)}</dt><dd><code>${esc(url)}</code><button class="btn btn-quiet btn-small" data-action="copy" data-text="${esc(url)}">${esc(t("copy"))}</button></dd></div>`,
@@ -1170,6 +1175,18 @@ document.addEventListener("click", async (e) => {
       if (await scanner?.setTorch(on)) el.setAttribute("aria-pressed", String(on));
       return;
     }
+    case "refresh-display":
+      el.disabled = true;
+      try {
+        await api(`/api/display/${encodeURIComponent(el.dataset.panel)}/refresh`, { method: "POST" });
+        toast(t("doorRefreshed"));
+        // An e-paper upload takes a while: no second one right behind it.
+        setTimeout(() => (el.disabled = false), 15000);
+      } catch {
+        toast(t("doorRefreshFailed"));
+        el.disabled = false;
+      }
+      return;
     case "copy":
       await navigator.clipboard?.writeText(el.dataset.text).catch(() => {});
       toast(t("copied"));

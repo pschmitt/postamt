@@ -35,7 +35,8 @@ See [Door display](display.md) for `[display]` and the panels in
 ## Webhook
 
 Off by default. With a URL, postamt sends it a `POST` whenever something
-changes that can show on the door display.
+changes that can show on the door display, and when someone asks for an
+update in the app.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -51,7 +52,10 @@ else:
 
 Events: `parcel.received`, `parcel.updated`, `parcel.handed_out`,
 `parcel.taken_back`, `parcel.deleted`, `neighbour.updated` and
-`neighbour.archived`. A call that fails is tried twice more within a few
+`neighbour.archived`. The app's "Update display now" button (panels with
+[`refresh = true`](display.md#more-panels)) sends
+`{ "event": "display.refresh", "panel": "flur" }` once and says whether the
+receiver took it. Any other call that fails is tried twice more within a few
 seconds, then dropped, so keep a slow poll as a fallback. See
 [Door display](display.md#home-assistant-webhook) for Home Assistant.
 

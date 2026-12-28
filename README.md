@@ -28,8 +28,8 @@ hand them out, and show what is waiting on an e-ink display at the door.</p>
   rotation, for a Kindle or an OpenDisplay e-paper panel. See
   [Door display](docs/display.md).
 - **Webhook** (optional) on every parcel change, so Home Assistant can update
-  the door display right away. See
-  [Configuration](docs/configuration.md#webhook).
+  the door display right away, and a button in the app to update a panel now.
+  See [Configuration](docs/configuration.md#webhook).
 - **Installable web app** (PWA) for phones, with live updates between devices
   (server-sent events), German and English.
 - **OpenID Connect sign-in** (PKCE), with an optional trusted proxy header so

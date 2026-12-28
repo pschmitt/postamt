@@ -16,12 +16,14 @@ or six in portrait (`rotate = 90` or `270`, depending on how it hangs).
 | --- | --- |
 | `/display.png` | The image. `?depth=1`, `4` or `8` (default) bits of grey. |
 | `/display.svg` | The same page as SVG. |
-| `/display.json` | `etag`, `width`, `height`, `parcels`, `recipients`. |
+| `/display.json` | `etag`, `content`, `width`, `height`, `parcels`, `recipients`. |
 | `/display` | A full-screen page with the PNG, reloading every minute, for e-reader browsers. |
 
 The PNG carries an `ETag` and answers `If-None-Match` with 304; `etag` in
 `/display.json` is the same value. A poller can fetch the JSON and push a new
 image only when it changes. The image also changes at midnight, with the date.
+`content` stays the same then: it only changes when the parcels shown do, for
+panels that should not refresh for a new date alone.
 
 With `display.token_file` set, every display endpoint needs `?token=…` or
 `Authorization: Bearer …`. They are never behind the sign-in.
@@ -55,6 +57,7 @@ height = 480
 depth = 1         # PNG bits per pixel unless ?depth= says otherwise
 # rotate = 0
 # language = "en"
+# refresh = true  # the webhook's receiver updates it on request (see below)
 
 [displays.flur-portrait]   # the same panel hung upright
 width = 800                # the size stays the panel's own
@@ -100,3 +103,25 @@ actions:
 ```
 
 Keep the poll: it catches a missed call and the new date at midnight.
+
+### Update button
+
+With `refresh = true` on a `[displays.<name>]` and a webhook, the app's door
+view has an "Update display now" button for that panel. It calls the webhook
+with `{ "event": "display.refresh", "panel": "<name>" }`; the automation should
+then send the image even if it did not change:
+
+```yaml
+variables:
+  force: >-
+    {{ trigger.platform == 'webhook'
+       and trigger.json.event | default('') == 'display.refresh'
+       and trigger.json.panel | default('') == 'flur' }}
+```
+
+### Fewer refreshes
+
+An e-paper refresh flickers and costs battery. Compare `content` instead of
+`etag` to skip the nightly refresh for the date, and keep a minimum time
+between two uploads in the automation; the last state wins, so nothing is
+lost by waiting.

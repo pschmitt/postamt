@@ -142,6 +142,7 @@ async fn render(
         config: &display,
         groups: &groups,
         last_change,
+        now: jiff::Timestamp::now(),
         tz: &tz,
     });
     let bytes = if output.extension().is_some_and(|e| e == "svg") {
@@ -271,6 +272,8 @@ mod tests {
         let mut config = Config::load(None).unwrap();
         config.database = dir.path().join("t.sqlite3");
         config.webhook.url = Some(format!("http://{addr}/hook"));
+        config.displays =
+            toml::from_str("flur = { width = 800, height = 480, refresh = true }\nkeller = { width = 800, height = 480 }").unwrap();
         let pool = store::open(&config.database).await.unwrap();
         let app = app(AppState::new(pool, config).unwrap(), None);
 
@@ -291,6 +294,30 @@ mod tests {
                 .unwrap();
             assert_eq!(got, serde_json::json!({ "event": event, "id": p["id"] }));
         }
+
+        let (_, body) = call(&app, "GET", "/api/overview", None).await;
+        let o: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(o["display"]["panels"][0]["refresh"], true);
+        assert_eq!(o["display"]["panels"][1]["refresh"], false);
+        for panel in ["nope", "keller"] {
+            let uri = format!("/api/display/{panel}/refresh");
+            let (s, _) = call(&app, "POST", &uri, None).await;
+            assert_eq!(s, StatusCode::NOT_FOUND);
+        }
+        let (s, _) = call(&app, "POST", "/api/display/flur/refresh", None).await;
+        assert_eq!(s, StatusCode::ACCEPTED);
+        // Delivered before the answer.
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            serde_json::json!({ "event": "display.refresh", "panel": "flur" })
+        );
+    }
+
+    #[tokio::test]
+    async fn no_display_refresh_without_a_webhook() {
+        let (_dir, app) = test_app(None).await;
+        let (s, _) = call(&app, "POST", "/api/display/flur/refresh", None).await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

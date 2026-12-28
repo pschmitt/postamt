@@ -99,6 +99,9 @@ const de = {
 
   doorTitle: "Türanzeige",
   doorText: "So sieht die Anzeige an der Tür gerade aus. Sie ändert sich, sobald du ein Paket einlagerst oder ausgibst.",
+  doorRefresh: "Anzeige jetzt aktualisieren",
+  doorRefreshed: "Wird aktualisiert, das dauert etwa 20 Sekunden.",
+  doorRefreshFailed: "Die Anzeige ließ sich nicht aktualisieren. Versuch es noch einmal.",
   doorLinks: "Für die Anzeige",
   doorPng: "Bild (PNG)",
   doorJson: "Status für Home Assistant",
@@ -213,6 +216,9 @@ const en = {
 
   doorTitle: "Door display",
   doorText: "This is what the door display shows right now. It changes as soon as you store or hand out a parcel.",
+  doorRefresh: "Update display now",
+  doorRefreshed: "Updating, this takes about 20 seconds.",
+  doorRefreshFailed: "The display could not be updated. Try again.",
   doorLinks: "For the display",
   doorPng: "Image (PNG)",
   doorJson: "Status for Home Assistant",

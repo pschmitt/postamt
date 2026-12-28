@@ -21,7 +21,7 @@ pub struct AppState {
     events: broadcast::Sender<u64>,
     revision: Arc<AtomicU64>,
     pub png_cache: PngCache,
-    webhook: Option<Webhook>,
+    pub webhook: Option<Webhook>,
 }
 
 impl AppState {

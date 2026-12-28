@@ -68,6 +68,10 @@ pub struct PanelConfig {
     pub depth: Option<u8>,
     /// "de" or "en"; `[display]`'s by default.
     pub language: Option<String>,
+    /// The webhook's receiver updates this panel on a `display.refresh`
+    /// event: the app offers a button for it.
+    #[serde(default)]
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

@@ -59,6 +59,9 @@ pub enum Change {
     NeighbourUpdated,
     #[serde(rename = "neighbour.archived")]
     NeighbourArchived,
+    /// Someone asked for a panel to be updated now.
+    #[serde(rename = "display.refresh")]
+    DisplayRefresh,
 }
 
 /// The request body. No names or tracking numbers: the receiver may log it.
@@ -66,13 +69,21 @@ pub enum Change {
 struct Payload {
     event: Change,
     /// The parcel's or neighbour's id.
-    id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<i64>,
+    /// The panel to update.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panel: Option<String>,
 }
 
 /// Queues changes for the task that delivers them, in order, so requests to
 /// the app never wait for the receiver.
 #[derive(Debug, Clone)]
-pub struct Webhook(mpsc::UnboundedSender<Payload>);
+pub struct Webhook {
+    queue: mpsc::UnboundedSender<Payload>,
+    http: reqwest::Client,
+    url: Url,
+}
 
 impl Webhook {
     /// Start the delivery task. Needs a Tokio runtime.
@@ -81,17 +92,34 @@ impl Webhook {
             .timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        let (tx, mut rx) = mpsc::unbounded_channel::<Payload>();
+        let (queue, mut rx) = mpsc::unbounded_channel::<Payload>();
+        let hook = Self { queue, http, url };
+        let (http, url) = (hook.http.clone(), hook.url.clone());
         tokio::spawn(async move {
             while let Some(payload) = rx.recv().await {
                 deliver(&http, &url, &payload).await;
             }
         });
-        Ok(Self(tx))
+        Ok(hook)
     }
 
     pub fn send(&self, event: Change, id: i64) {
-        let _ = self.0.send(Payload { event, id });
+        let _ = self.queue.send(Payload {
+            event,
+            id: Some(id),
+            panel: None,
+        });
+    }
+
+    /// Ask the receiver to update a panel now. One attempt, awaited: whoever
+    /// asked wants to know whether it was taken.
+    pub async fn refresh(&self, panel: &str) -> anyhow::Result<()> {
+        let payload = Payload {
+            event: Change::DisplayRefresh,
+            id: None,
+            panel: Some(panel.to_owned()),
+        };
+        post(&self.http, &self.url, &payload).await
     }
 }
 
@@ -100,13 +128,13 @@ async fn deliver(http: &reqwest::Client, url: &Url, payload: &Payload) {
     loop {
         let err = match post(http, url, payload).await {
             Ok(()) => {
-                tracing::info!(event = ?payload.event, id = payload.id, "webhook sent");
+                tracing::info!(event = ?payload.event, id = ?payload.id, "webhook sent");
                 return;
             }
             Err(err) => err,
         };
         let Some(wait) = waits.next() else {
-            tracing::warn!(%err, event = ?payload.event, id = payload.id, "webhook failed, giving up");
+            tracing::warn!(%err, event = ?payload.event, id = ?payload.id, "webhook failed, giving up");
             return;
         };
         tokio::time::sleep(wait).await;
